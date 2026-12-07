@@ -17,10 +17,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -36,15 +36,15 @@ jobs:
           fi
 
           if [ ! -w "$SDK_DIR" ]; then
-            sudo chown -R "$(id -u):$(id -g)" "$SDK_DIR"
+            sudo chown -R "$(id -u):$(id -g)" "$SDK_DIR" || true
           fi
 
           SDKMANAGER_BIN="$(find "$SDK_DIR/cmdline-tools" \( -type f -o -type l \) -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -z "$SDKMANAGER_BIN" ]; then
-            echo "Android sdkmanager not found under $SDK_DIR; downloading official Android commandlinetools..."
+            echo "sdkmanager not found under $SDK_DIR; downloading official Android commandlinetools..."
             ZIP_NAME="$(curl -fsSL https://dl.google.com/android/repository/repository2-3.xml | grep -oE 'commandlinetools-linux-[0-9]+_latest\.zip' | head -n 1 || true)"
             if [ -z "$ZIP_NAME" ]; then
-              echo "ERROR: Unable to resolve latest commandlinetools-linux package from Google repository2-3.xml"
+              echo "ERROR: Could not resolve commandlinetools-linux zip from Google repository2-3.xml"
               exit 1
             fi
             TOOLS_ZIP="$(mktemp)"
@@ -64,23 +64,41 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
           echo "$SDKMANAGER_DIR" >> "$GITHUB_PATH"
           echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
-          echo "Configured ANDROID_HOME=$SDK_DIR"
-          echo "Configured sdkmanager=$SDKMANAGER_BIN"
+          echo "Resolved ANDROID_HOME=$SDK_DIR"
+          echo "Resolved sdkmanager=$SDKMANAGER_BIN"
 
-      - name: Install required Android SDK platforms and build tools
+      - name: Detect Android module and install required SDK packages
         shell: bash
         run: |
           set -euo pipefail
-          GRADLE_FILE="app/build.gradle.kts"
+          APP_MODULE=":app"
+          if [ -f "settings.gradle.kts" ]; then
+            DETECTED="$(grep -oE 'include\("?:[a-zA-Z0-9_-]+"?\)' settings.gradle.kts | head -n 1 | sed -E 's/.*"?(:[a-zA-Z0-9_-]+)"?.*/\1/' || true)"
+            if [ -n "$DETECTED" ]; then
+              APP_MODULE="$DETECTED"
+            fi
+          elif [ -f "settings.gradle" ]; then
+            DETECTED="$(grep -oE "include\s*['\"]:[a-zA-Z0-9_-]+['\"]" settings.gradle | head -n 1 | sed -E "s/.*['\"](:[a-zA-Z0-9_-]+)['\"].*/\1/" || true)"
+            if [ -n "$DETECTED" ]; then
+              APP_MODULE="$DETECTED"
+            fi
+          fi
+          MODULE_DIR="${APP_MODULE#:}"
+          GRADLE_FILE="${MODULE_DIR}/build.gradle.kts"
+          if [ ! -f "$GRADLE_FILE" ] && [ -f "${MODULE_DIR}/build.gradle" ]; then
+            GRADLE_FILE="${MODULE_DIR}/build.gradle"
+          fi
+          echo "APP_MODULE=$APP_MODULE" >> "$GITHUB_ENV"
+          echo "MODULE_DIR=$MODULE_DIR" >> "$GITHUB_ENV"
 
           COMPILE_SDK="$(grep -oE 'release\([0-9]+\)' "$GRADLE_FILE" | head -n 1 | grep -oE '[0-9]+' || true)"
           if [ -z "$COMPILE_SDK" ]; then
-            COMPILE_SDK="$(grep -oE 'compileSdk\s*=\s*[0-9]+' "$GRADLE_FILE" | head -n 1 | grep -oE '[0-9]+' || true)"
+            COMPILE_SDK="$(grep -oE 'compileSdk(Version)?\s*[= ]\s*[0-9]+' "$GRADLE_FILE" | head -n 1 | grep -oE '[0-9]+' || true)"
           fi
           COMPILE_SDK="${COMPILE_SDK:-36}"
 
           MINOR_API="$(grep -oE 'minorApiLevel\s*=\s*[0-9]+' "$GRADLE_FILE" | head -n 1 | grep -oE '[0-9]+' || true)"
-          BUILD_TOOLS="$(grep -oE 'buildToolsVersion\s*=\s*"[^"]+"' "$GRADLE_FILE" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+          BUILD_TOOLS="$(grep -oE 'buildToolsVersion\s*[= ]\s*"[^"]+"' "$GRADLE_FILE" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
           BUILD_TOOLS="${BUILD_TOOLS:-${COMPILE_SDK}.0.0}"
 
           if [ -n "$MINOR_API" ] && [ "$MINOR_API" != "0" ]; then
@@ -89,21 +107,23 @@ jobs:
             PLATFORM_PKG="platforms;android-${COMPILE_SDK}"
           fi
 
-          echo "Detected project SDK requirements: compileSdk=${COMPILE_SDK}, minorApiLevel=${MINOR_API:-0}, platform=${PLATFORM_PKG}, build-tools=${BUILD_TOOLS}"
+          echo "Module=$APP_MODULE GradleFile=$GRADLE_FILE compileSdk=$COMPILE_SDK minorApiLevel=${MINOR_API:-0} targetPlatform=$PLATFORM_PKG buildTools=$BUILD_TOOLS"
 
-          # Pre-accept licenses so sdkmanager --install does not block or fail
           set +o pipefail
           yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
           set -o pipefail
 
           PKGS_FILE="$(mktemp)"
-          sdkmanager --sdk_root="$ANDROID_HOME" --list > "$PKGS_FILE" 2>&1 || true
-          PACKAGES=("platform-tools")
+          if ! sdkmanager --sdk_root="$ANDROID_HOME" --list > "$PKGS_FILE" 2>&1; then
+            echo "WARNING: sdkmanager --list returned non-zero; output:"
+            cat "$PKGS_FILE"
+          fi
 
+          PACKAGES=("platform-tools")
           if grep -qF "$PLATFORM_PKG" "$PKGS_FILE"; then
             PACKAGES+=("$PLATFORM_PKG")
           elif grep -qF "platforms;android-${COMPILE_SDK}" "$PKGS_FILE"; then
-            echo "Note: $PLATFORM_PKG not in sdkmanager catalog; using platforms;android-${COMPILE_SDK}"
+            echo "Note: $PLATFORM_PKG not listed; falling back to platforms;android-${COMPILE_SDK}"
             PACKAGES+=("platforms;android-${COMPILE_SDK}")
           else
             PACKAGES+=("$PLATFORM_PKG")
@@ -114,19 +134,19 @@ jobs:
           else
             ALT_BT="$(grep -oE "build-tools;${COMPILE_SDK}\.[0-9]+\.[0-9]+" "$PKGS_FILE" | sort -V | tail -n 1 || true)"
             if [ -n "$ALT_BT" ]; then
-              echo "Note: build-tools;${BUILD_TOOLS} not found; using $ALT_BT"
+              echo "Note: build-tools;${BUILD_TOOLS} not listed; using $ALT_BT"
               PACKAGES+=("$ALT_BT")
             fi
           fi
           rm -f "$PKGS_FILE"
 
-          echo "Installing SDK packages: ${PACKAGES[*]}"
+          echo "Installing Android SDK packages: ${PACKAGES[*]}"
           set +o pipefail
           yes | sdkmanager --sdk_root="$ANDROID_HOME" --install "${PACKAGES[@]}"
           SDK_EXIT=${PIPESTATUS[1]}
           set -o pipefail
           if [ "$SDK_EXIT" -ne 0 ]; then
-            echo "ERROR: sdkmanager --install failed (exit $SDK_EXIT) for: ${PACKAGES[*]}"
+            echo "ERROR: sdkmanager --install failed with exit code $SDK_EXIT"
             exit "$SDK_EXIT"
           fi
 
@@ -139,22 +159,39 @@ jobs:
           LIC_EXIT=${PIPESTATUS[1]}
           set -o pipefail
           if [ "$LIC_EXIT" -ne 0 ]; then
-            echo "ERROR: sdkmanager --licenses failed (exit $LIC_EXIT)"
+            echo "ERROR: sdkmanager --licenses failed with exit code $LIC_EXIT"
             exit "$LIC_EXIT"
           fi
           if [ ! -d "$ANDROID_HOME/licenses" ] || [ -z "$(ls -A "$ANDROID_HOME/licenses" 2>/dev/null)" ]; then
-            echo "ERROR: Android SDK licenses directory is missing or empty under $ANDROID_HOME/licenses"
+            echo "ERROR: Android SDK licenses missing under $ANDROID_HOME/licenses"
             exit 1
           fi
 
       - name: Configure Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
-      - name: Grant execute permission for gradlew and restore debug keystore
+      - name: Prepare Gradle wrapper and keystore
         shell: bash
         run: |
           set -euo pipefail
+          if [ ! -f gradlew ]; then
+            echo "ERROR: gradlew script not found in repository root."
+            exit 1
+          fi
+          sed -i 's/\r$//' gradlew
           chmod +x gradlew
+
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "WARNING: gradle/wrapper/gradle-wrapper.jar missing; attempting wrapper regeneration..."
+            if command -v gradle >/dev/null 2>&1; then
+              WRAPPER_VER="$(grep -oE 'gradle-[0-9.]+' gradle/wrapper/gradle-wrapper.properties | head -n 1 | sed 's/gradle-//' || echo '9.3.1')"
+              gradle wrapper --gradle-version "$WRAPPER_VER"
+            else
+              echo "ERROR: gradle/wrapper/gradle-wrapper.jar is missing and system gradle is unavailable."
+              exit 1
+            fi
+          fi
+
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
             echo "Restored debug.keystore from debug.keystore.base64"
@@ -171,6 +208,7 @@ jobs:
           echo "=== Android Environment ==="
           echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
           echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+          echo "App Module=${APP_MODULE} (dir=${MODULE_DIR})"
           echo "sdkmanager path: $(command -v sdkmanager)"
           echo "sdkmanager version: $(sdkmanager --version)"
           echo "=== Installed Android Platforms ==="
@@ -179,20 +217,27 @@ jobs:
           ls -la "$ANDROID_HOME/build-tools" || true
           echo "=== Accepted SDK Licenses ==="
           ls -la "$ANDROID_HOME/licenses" || true
+          echo "=== Signing & Firebase Config Check ==="
+          ls -lh debug.keystore "${MODULE_DIR}/google-services.json" 2>&1 || true
 
       - name: Build LUMI AI Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ./gradlew "${APP_MODULE}:assembleDebug" --stacktrace --info
 
-      - name: Verify generated Debug APK
+      - name: Validate generated Debug APK
         shell: bash
         run: |
           set -euo pipefail
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -s "$APK_PATH" ]; then
-            echo "ERROR: Expected APK missing or empty at $APK_PATH"
+          APK_PATH="${MODULE_DIR}/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            APK_PATH="$(find "${MODULE_DIR}/build/outputs/apk/debug" -type f -name '*.apk' 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$APK_PATH" ] || [ ! -s "$APK_PATH" ]; then
+            echo "ERROR: Generated APK not found or empty under ${MODULE_DIR}/build/outputs/apk/debug"
             exit 1
           fi
+          echo "APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
           ls -lh "$APK_PATH"
+          unzip -tq "$APK_PATH"
           AAPT2_BIN="$(find "$ANDROID_HOME/build-tools" \( -type f -o -type l \) -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -n "$AAPT2_BIN" ]; then
             set +o pipefail
@@ -201,10 +246,10 @@ jobs:
           fi
 
       - name: Upload LUMI AI Debug APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: LUMI-AI-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.APK_PATH }}
           if-no-files-found: error
           retention-days: 30
 
@@ -230,21 +275,21 @@ jobs:
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > "${{ runner.temp }}/release-upload.jks"
           export KEYSTORE_PATH="${{ runner.temp }}/release-upload.jks"
-          ./gradlew :app:assembleRelease --stacktrace
-          test -s app/build/outputs/apk/release/app-release.apk
+          ./gradlew "${APP_MODULE}:assembleRelease" --stacktrace
+          test -s "${MODULE_DIR}/build/outputs/apk/release/app-release.apk"
 
       - name: Upload Signed Release APK Artifact (when configured)
         if: steps.release_check.outputs.enabled == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: LUMI-AI-RELEASE-APK
-          path: app/build/outputs/apk/release/app-release.apk
+          path: ${{ env.MODULE_DIR }}/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
 
       - name: Upload Build Reports on Failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: LUMI-AI-Build-Reports
           path: |
