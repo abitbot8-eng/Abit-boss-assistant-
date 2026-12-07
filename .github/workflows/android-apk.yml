@@ -62,6 +62,7 @@ jobs:
                 cp -r "$SDK_DIR/$sub" "$USER_SDK/$sub" 2>/dev/null || true
               fi
             done
+            chmod -R u+rwX "$USER_SDK" 2>/dev/null || true
             SDK_DIR="$USER_SDK"
           fi
 
@@ -200,6 +201,8 @@ jobs:
 
       - name: Configure Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
 
       - name: Prepare Gradle wrapper and keystore
         shell: bash
@@ -215,10 +218,14 @@ jobs:
           fi
 
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
-            echo "WARNING: gradle/wrapper/gradle-wrapper.jar missing; attempting wrapper regeneration..."
+            echo "WARNING: gradle/wrapper/gradle-wrapper.jar missing; bootstrapping in isolated temp dir..."
+            WRAPPER_VER="$(grep -oE 'gradle-[0-9.]+' gradle/wrapper/gradle-wrapper.properties | head -n 1 | sed 's/gradle-//' || echo '9.3.1')"
+            mkdir -p gradle/wrapper
             if command -v gradle >/dev/null 2>&1; then
-              WRAPPER_VER="$(grep -oE 'gradle-[0-9.]+' gradle/wrapper/gradle-wrapper.properties | head -n 1 | sed 's/gradle-//' || echo '9.3.1')"
-              gradle wrapper --gradle-version "$WRAPPER_VER"
+              TMP_WRAP="$(mktemp -d)"
+              (cd "$TMP_WRAP" && gradle wrapper --gradle-version "$WRAPPER_VER")
+              cp "$TMP_WRAP/gradle/wrapper/gradle-wrapper.jar" gradle/wrapper/gradle-wrapper.jar
+              rm -rf "$TMP_WRAP"
             else
               echo "ERROR: gradle/wrapper/gradle-wrapper.jar is missing and system gradle is unavailable."
               exit 1
@@ -226,7 +233,8 @@ jobs:
           fi
 
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+            test -s debug.keystore
             echo "Restored debug.keystore from debug.keystore.base64"
           fi
 
@@ -254,7 +262,26 @@ jobs:
           ls -lh debug.keystore "${MODULE_DIR}/google-services.json" 2>&1 || true
 
       - name: Build LUMI AI Debug APK
-        run: ./gradlew "${APP_MODULE}:assembleDebug" --stacktrace --info
+        shell: bash
+        env:
+          GRADLE_OPTS: "-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+        run: |
+          set -euo pipefail
+          mkdir -p build/reports
+          set +o pipefail
+          ./gradlew "${APP_MODULE}:assembleDebug" \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+            --stacktrace \
+            --console=plain 2>&1 | tee build/reports/gradle-build.log
+          GRADLE_EXIT=${PIPESTATUS[0]}
+          set -o pipefail
+          if [ "$GRADLE_EXIT" -ne 0 ]; then
+            echo "ERROR: Gradle build failed with exit code $GRADLE_EXIT"
+            exit "$GRADLE_EXIT"
+          fi
 
       - name: Validate generated Debug APK
         shell: bash
@@ -305,10 +332,17 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GRADLE_OPTS: "-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
         run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > "${{ runner.temp }}/release-upload.jks"
+          echo "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "${{ runner.temp }}/release-upload.jks"
           export KEYSTORE_PATH="${{ runner.temp }}/release-upload.jks"
-          ./gradlew "${APP_MODULE}:assembleRelease" --stacktrace
+          ./gradlew "${APP_MODULE}:assembleRelease" \
+            --no-daemon \
+            --no-configuration-cache \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
+            --stacktrace \
+            --console=plain
           test -s "${MODULE_DIR}/build/outputs/apk/release/app-release.apk"
 
       - name: Upload Signed Release APK Artifact (when configured)
@@ -343,6 +377,10 @@ jobs:
             ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}/licenses" 2>&1 || true
             echo "=== Repo Root Files ==="
             ls -la
+            if [ -f build/reports/gradle-build.log ]; then
+              echo "=== Last 120 Lines of Gradle Build Log ==="
+              tail -n 120 build/reports/gradle-build.log
+            fi
           } | tee build/reports/ci-diagnostic-report.txt
 
       - name: Upload Build Reports on Failure
