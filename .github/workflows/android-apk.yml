@@ -206,6 +206,9 @@ jobs:
 
       - name: Prepare Gradle wrapper and keystore
         shell: bash
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           set -euo pipefail
           if [ ! -f gradlew ]; then
@@ -232,10 +235,31 @@ jobs:
             fi
           fi
 
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
-            test -s debug.keystore
-            echo "Restored debug.keystore from debug.keystore.base64"
+          if [ ! -f debug.keystore ]; then
+            if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+              echo "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > debug.keystore
+              echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64 secret"
+            elif [ -f debug.keystore.base64 ]; then
+              tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+              echo "Restored debug.keystore from debug.keystore.base64"
+            else
+              echo "debug.keystore not found in checkout; generating standard Android debug keystore..."
+              keytool -genkeypair -noprompt \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+          test -s debug.keystore
+
+          if [ ! -f "${MODULE_DIR}/google-services.json" ] && [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n' | base64 -d > "${MODULE_DIR}/google-services.json"
+            echo "Restored ${MODULE_DIR}/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret"
           fi
 
       - name: Run SDK & Build Environment Diagnostics
