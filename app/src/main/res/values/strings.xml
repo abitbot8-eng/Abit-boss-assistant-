@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">LUMI AI</string>
+    <string name="app_tagline">Your World, Your Voice, Your AI.</string>
+    <string name="app_subtitle">Your Personal AI Companion</string>
+    <string name="creator_name">AABIT BOSS</string>
+    <string name="creator_statement">I was created by AABIT BOSS.</string>
+    <string name="accessibility_service_label">LUMI AI Screen Reader</string>
+    <string name="accessibility_service_description">Allows LUMI AI to read visible screen text, describe accessible UI buttons, and assist with permitted navigation and scrolling when activated by the owner.</string>
+    <string name="notification_listener_label">LUMI AI Notification Reader</string>
+    <string name="voice_service_channel_name">LUMI Active Voice Session</string>
+    <string name="voice_service_notification_title">LUMI AI Voice Session Active</string>
+    <string name="voice_service_notification_text">Microphone indicator active. Tap to return or end session.</string>
+    <string name="error_network_unavailable">Network connection unavailable. Check connectivity and try again.</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "LUMI AI",
+  "description": "Your World, Your Voice, Your AI. Native Android personal AI companion created by AABIT BOSS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

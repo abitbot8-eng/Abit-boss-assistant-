@@ -1,0 +1,82 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Owner profile and assistant customization preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "ownerName": { "type": "string", "description": "Display name of the owner." },
+        "preferredLanguage": { "type": "string", "enum": ["ENGLISH", "HINDI", "NEPALI", "HINGLISH"] },
+        "preferredVoice": { "type": "string", "description": "Selected assistant voice profile." },
+        "characterStyle": { "type": "string", "description": "Selected animated character persona." },
+        "wakePhrase": { "type": "string", "description": "Configured wake phrase." },
+        "avatarMode": { "type": "string", "enum": ["ANIME_3D", "ANIMATED_ORB"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "ownerName", "preferredLanguage", "preferredVoice", "characterStyle", "wakePhrase", "avatarMode", "createdAt", "updatedAt"]
+    },
+    "MemoryItem": {
+      "title": "MemoryItem",
+      "description": "User-approved persistent memory item stored in the Memory Vault.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Memory title." },
+        "content": { "type": "string", "description": "Memory details." },
+        "category": { "type": "string", "description": "Category label." },
+        "pinned": { "type": "boolean", "description": "Whether the memory is pinned." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "title", "content", "category", "pinned", "createdAt", "updatedAt"]
+    },
+    "EmergencyContact": {
+      "title": "EmergencyContact",
+      "description": "Owner-configured trusted emergency contact.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Contact name." },
+        "phoneNumber": { "type": "string", "description": "Contact phone number." },
+        "relationship": { "type": "string", "description": "Relationship label." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "name", "phoneNumber", "relationship", "createdAt", "updatedAt"]
+    },
+    "CloudChatMessage": {
+      "title": "CloudChatMessage",
+      "description": "Synced conversation message in LUMI AI chat.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "text": { "type": "string", "description": "Message text." },
+        "language": { "type": "string", "description": "Detected or active language." },
+        "emotion": { "type": "string", "description": "Expression tag." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." }
+      },
+      "required": ["userId", "role", "text", "language", "emotion", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner profile and preferences document."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/MemoryItem" },
+      "description": "Owner Memory Vault records."
+    },
+    "/users/{userId}/emergencyContacts/{contactId}": {
+      "schema": { "$ref": "#/entities/EmergencyContact" },
+      "description": "Trusted emergency contacts."
+    },
+    "/users/{userId}/chats/{messageId}": {
+      "schema": { "$ref": "#/entities/CloudChatMessage" },
+      "description": "Synced conversation messages."
+    }
+  }
+}
