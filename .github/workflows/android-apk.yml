@@ -29,14 +29,40 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
+          can_write_sdk() {
+            local dir="$1"
+            mkdir -p "$dir/licenses" "$dir/platforms" 2>/dev/null || return 1
+            touch "$dir/.ci_write_test" "$dir/licenses/.ci_write_test" "$dir/platforms/.ci_write_test" 2>/dev/null || return 1
+            rm -f "$dir/.ci_write_test" "$dir/licenses/.ci_write_test" "$dir/platforms/.ci_write_test" 2>/dev/null || true
+            return 0
+          }
+
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Initial Android SDK candidate: $SDK_DIR"
+
           if [ ! -d "$SDK_DIR" ]; then
             SDK_DIR="$HOME/android-sdk"
             mkdir -p "$SDK_DIR"
           fi
 
-          if [ ! -w "$SDK_DIR" ]; then
-            sudo chown -R "$(id -u):$(id -g)" "$SDK_DIR" || true
+          if ! can_write_sdk "$SDK_DIR"; then
+            echo "SDK directory $SDK_DIR is not fully writable by $(id -un); attempting ownership repair..."
+            if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+              sudo chown -R "$(id -u):$(id -g)" "$SDK_DIR" || true
+            fi
+          fi
+
+          if ! can_write_sdk "$SDK_DIR"; then
+            echo "WARNING: $SDK_DIR remains read-only; provisioning writable user SDK at $HOME/android-sdk..."
+            USER_SDK="$HOME/android-sdk"
+            mkdir -p "$USER_SDK"
+            for sub in cmdline-tools platform-tools licenses; do
+              if [ -d "$SDK_DIR/$sub" ] && [ ! -e "$USER_SDK/$sub" ]; then
+                cp -r "$SDK_DIR/$sub" "$USER_SDK/$sub" 2>/dev/null || true
+              fi
+            done
+            SDK_DIR="$USER_SDK"
           fi
 
           SDKMANAGER_BIN="$(find "$SDK_DIR/cmdline-tools" \( -type f -o -type l \) -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
@@ -58,7 +84,10 @@ jobs:
             SDKMANAGER_BIN="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
           fi
 
-          chmod +x "$SDKMANAGER_BIN"
+          if [ ! -x "$SDKMANAGER_BIN" ]; then
+            chmod +x "$SDKMANAGER_BIN"
+          fi
+
           SDKMANAGER_DIR="$(dirname "$SDKMANAGER_BIN")"
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
@@ -118,6 +147,8 @@ jobs:
             echo "WARNING: sdkmanager --list returned non-zero; output:"
             cat "$PKGS_FILE"
           fi
+          echo "=== Matching SDK Catalog Entries ==="
+          grep -E "platform-tools|platforms;android-${COMPILE_SDK}|build-tools;${COMPILE_SDK}" "$PKGS_FILE" || true
 
           PACKAGES=("platform-tools")
           if grep -qF "$PLATFORM_PKG" "$PKGS_FILE"; then
@@ -179,7 +210,9 @@ jobs:
             exit 1
           fi
           sed -i 's/\r$//' gradlew
-          chmod +x gradlew
+          if [ ! -x gradlew ]; then
+            chmod +x gradlew
+          fi
 
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
             echo "WARNING: gradle/wrapper/gradle-wrapper.jar missing; attempting wrapper regeneration..."
@@ -286,6 +319,31 @@ jobs:
           path: ${{ env.MODULE_DIR }}/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Collect failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p build/reports
+          {
+            echo "=== LUMI AI CI Failure Diagnostic Snapshot ==="
+            echo "Timestamp: $(date -u)"
+            echo "User: $(id)"
+            echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+            echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
+            echo "=== Java Version ==="
+            java -version 2>&1 || true
+            echo "=== Gradle Version ==="
+            ./gradlew --version 2>&1 || true
+            echo "=== SDK Status ==="
+            command -v sdkmanager 2>&1 || true
+            ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}" 2>&1 || true
+            ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}/platforms" 2>&1 || true
+            ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" 2>&1 || true
+            ls -la "${ANDROID_HOME:-/usr/local/lib/android/sdk}/licenses" 2>&1 || true
+            echo "=== Repo Root Files ==="
+            ls -la
+          } | tee build/reports/ci-diagnostic-report.txt
 
       - name: Upload Build Reports on Failure
         if: failure()
