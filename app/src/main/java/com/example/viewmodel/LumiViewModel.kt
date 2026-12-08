@@ -37,6 +37,7 @@ import com.example.voice.LocalVoiceCommand
 import com.example.voice.LumiCommandRouter
 import com.example.voice.LumiVoiceEngine
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -65,6 +66,11 @@ class LumiViewModel @JvmOverloads constructor(
     private val aiRepo = LumiAiRepository()
     private val weatherRepo = WeatherRepository(appContext)
 
+    private fun safeFirebaseAuth(): FirebaseAuth? {
+        if (FirebaseApp.getApps(appContext).isEmpty()) return null
+        return runCatching { Firebase.auth }.getOrNull()
+    }
+
     private val firestoreDb: FirebaseFirestore by lazy {
         FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
     }
@@ -92,7 +98,7 @@ class LumiViewModel @JvmOverloads constructor(
     private val _cloudEmergencyContacts = MutableStateFlow<List<EmergencyContact>>(emptyList())
     val cloudEmergencyContacts: StateFlow<List<EmergencyContact>> = _cloudEmergencyContacts.asStateFlow()
 
-    private val _currentUser = MutableStateFlow<FirebaseUser?>(Firebase.auth.currentUser)
+    private val _currentUser = MutableStateFlow<FirebaseUser?>(safeFirebaseAuth()?.currentUser)
     val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
 
     private val _assistantStatus = MutableStateFlow(AssistantStatus.READY)
@@ -147,8 +153,10 @@ class LumiViewModel @JvmOverloads constructor(
     }
 
     init {
-        Firebase.auth.addAuthStateListener(authListener)
-        Firebase.auth.currentUser?.uid?.let { startCloudSync(it) }
+        safeFirebaseAuth()?.let { auth ->
+            auth.addAuthStateListener(authListener)
+            auth.currentUser?.uid?.let { startCloudSync(it) }
+        }
 
         viewModelScope.launch {
             preferences.collect { prefs ->
@@ -256,7 +264,7 @@ class LumiViewModel @JvmOverloads constructor(
     }
 
     private fun syncProfileToCloudIfSignedIn() {
-        val uid = Firebase.auth.currentUser?.uid ?: return
+        val uid = safeFirebaseAuth()?.currentUser?.uid ?: return
         val prefs = preferences.value
         viewModelScope.launch {
             firestoreRepo.upsertUserProfile(
@@ -596,7 +604,7 @@ class LumiViewModel @JvmOverloads constructor(
                     pinned = pinned
                 )
             )
-            if (Firebase.auth.currentUser != null) {
+            if (safeFirebaseAuth()?.currentUser != null) {
                 val res = firestoreRepo.addMemory(title, content, category, pinned)
                 res.onFailure { _aiError.value = it.localizedMessage }
             }
@@ -606,7 +614,7 @@ class LumiViewModel @JvmOverloads constructor(
     fun deleteLocalMemory(id: Long, cloudId: String? = null) {
         viewModelScope.launch {
             dao.deleteMemoryById(id)
-            if (!cloudId.isNullOrBlank() && Firebase.auth.currentUser != null) {
+            if (!cloudId.isNullOrBlank() && safeFirebaseAuth()?.currentUser != null) {
                 firestoreRepo.deleteMemory(cloudId)
             }
         }
@@ -615,7 +623,7 @@ class LumiViewModel @JvmOverloads constructor(
     fun clearAllMemories() {
         viewModelScope.launch {
             dao.clearAllMemories()
-            if (Firebase.auth.currentUser != null) {
+            if (safeFirebaseAuth()?.currentUser != null) {
                 firestoreRepo.clearAllMemories()
             }
         }
@@ -631,7 +639,7 @@ class LumiViewModel @JvmOverloads constructor(
                     relationship = relationship.ifBlank { "Family" }
                 )
             )
-            if (Firebase.auth.currentUser != null) {
+            if (safeFirebaseAuth()?.currentUser != null) {
                 firestoreRepo.addEmergencyContact(name, phone, relationship)
             }
         }
@@ -640,7 +648,7 @@ class LumiViewModel @JvmOverloads constructor(
     fun deleteEmergencyContact(localId: Long, cloudId: String? = null) {
         viewModelScope.launch {
             dao.deleteEmergencyContact(localId)
-            if (!cloudId.isNullOrBlank() && Firebase.auth.currentUser != null) {
+            if (!cloudId.isNullOrBlank() && safeFirebaseAuth()?.currentUser != null) {
                 firestoreRepo.deleteEmergencyContact(cloudId)
             }
         }
@@ -672,7 +680,7 @@ class LumiViewModel @JvmOverloads constructor(
 
     override fun onCleared() {
         super.onCleared()
-        Firebase.auth.removeAuthStateListener(authListener)
+        safeFirebaseAuth()?.removeAuthStateListener(authListener)
         stopCloudSync()
         voiceEngine.destroy()
     }

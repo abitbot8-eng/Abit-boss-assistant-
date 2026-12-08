@@ -39,8 +39,7 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val auth = Firebase.auth
-    val currentUser = auth.currentUser
+    val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
 
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {
@@ -71,7 +70,7 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
 
 class FirestoreRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()
 ) {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
@@ -80,7 +79,7 @@ class FirestoreRepository(
     )
 
     private fun requireUserId(): String {
-        return auth.currentUser?.uid
+        return auth?.currentUser?.uid
             ?: throw IllegalStateException("Please sign in with Google to sync with Firestore.")
     }
 
@@ -101,7 +100,7 @@ class FirestoreRepository(
                         .firstOrNull()
                     if (fsError == null && error is CancellationException) throw error
                     val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == uid) {
+                    if (toLog != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(toLog, OperationType.LIST, path)
                     }
                     throw error
@@ -110,7 +109,7 @@ class FirestoreRepository(
     }
 
     suspend fun addMemory(title: String, content: String, category: String, pinned: Boolean): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/memories"
+        var path = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/memories"
         return try {
             val uid = requireUserId()
             val cleanTitle = title.trim().take(120)
@@ -139,7 +138,7 @@ class FirestoreRepository(
     }
 
     suspend fun updateMemory(memoryId: String, title: String, content: String, category: String, pinned: Boolean): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/memories/$memoryId"
+        var path = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/memories/$memoryId"
         return try {
             val uid = requireUserId()
             require(memoryId.isNotBlank()) { "Memory ID must not be blank." }
@@ -164,7 +163,7 @@ class FirestoreRepository(
     }
 
     suspend fun deleteMemory(memoryId: String): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/memories/$memoryId"
+        var path = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/memories/$memoryId"
         return try {
             val uid = requireUserId()
             require(memoryId.isNotBlank()) { "Memory ID must not be blank." }
@@ -181,7 +180,7 @@ class FirestoreRepository(
     }
 
     suspend fun clearAllMemories(): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/memories"
+        var path = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/memories"
         return try {
             val uid = requireUserId()
             val col = db.collection("users").document(uid).collection("memories")
@@ -213,7 +212,7 @@ class FirestoreRepository(
                         .firstOrNull()
                     if (fsError == null && error is CancellationException) throw error
                     val toLog = fsError ?: (error as? Exception)
-                    if (toLog != null && auth.currentUser?.uid == uid) {
+                    if (toLog != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(toLog, OperationType.LIST, path)
                     }
                     throw error
@@ -222,7 +221,7 @@ class FirestoreRepository(
     }
 
     suspend fun addEmergencyContact(name: String, phone: String, relationship: String): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/emergencyContacts"
+        var path = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/emergencyContacts"
         return try {
             val uid = requireUserId()
             val cleanName = name.trim().take(80)
@@ -251,7 +250,7 @@ class FirestoreRepository(
     }
 
     suspend fun deleteEmergencyContact(contactId: String): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/emergencyContacts/$contactId"
+        var path = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/emergencyContacts/$contactId"
         return try {
             val uid = requireUserId()
             val ref = db.collection("users").document(uid).collection("emergencyContacts").document(contactId)
@@ -267,7 +266,7 @@ class FirestoreRepository(
     }
 
     suspend fun upsertUserProfile(profile: UserProfile): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        var path = "users/${auth?.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
             val docRef = db.collection("users").document(uid)

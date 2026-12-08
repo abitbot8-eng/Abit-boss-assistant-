@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.model.LumiEmotion
 import com.example.model.LumiLanguage
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
@@ -88,11 +89,22 @@ class LumiAiRepository {
         systemInstruction = systemInstruction
     )
 
+    private fun ensureFirebaseAiReady() {
+        val initialized = runCatching { FirebaseApp.getInstance() }.isSuccess
+        if (!initialized) {
+            throw IllegalStateException(
+                "Firebase AI Logic is not configured in this APK build. Add GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets and rebuild."
+            )
+        }
+    }
+
     private val defaultPrimaryModel by lazy {
+        ensureFirebaseAiReady()
         createModel("gemini-4-hydrogen", ThinkingLevel.LOW)
     }
 
     private val defaultFallbackModel by lazy {
+        ensureFirebaseAiReady()
         createModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
     }
 
@@ -153,6 +165,7 @@ class LumiAiRepository {
         memoriesSummary: String,
         preferredModelId: String = "gemini-4-hydrogen"
     ): Flow<String> = flow {
+        ensureFirebaseAiReady()
         val sys = buildSystemInstruction(ownerName, language, memoriesSummary)
         val primaryName = if (preferredModelId in listOf("gemini-4-hydrogen", "gemini-3.8-flash")) {
             preferredModelId
@@ -217,6 +230,7 @@ class LumiAiRepository {
         codeContext: String
     ): Result<String> {
         return try {
+            ensureFirebaseAiReady()
             val sys = content {
                 text(
                     "You are LUMI AI's expert software engineer module (created by AABIT BOSS). " +
