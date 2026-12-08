@@ -13,14 +13,20 @@ import java.util.concurrent.TimeUnit
 
 data class ElevenLabsPreset(val label: String, val voiceId: String)
 
+data class ElevenLabsConnectionInfo(
+    val message: String,
+    val resolvedVoiceId: String,
+    val resolvedVoiceName: String
+)
+
 object ElevenLabsClient {
 
     val PRESET_VOICES = listOf(
-        ElevenLabsPreset("Bella (Soft Female)", "EXAVITQu4vr4xnSDxMaL"),
-        ElevenLabsPreset("Rachel (Natural Female)", "21m00Tcm4TlvDq8ikWAM"),
-        ElevenLabsPreset("Elli (Cute Young Female)", "MF3mGyEYCl7XYWbV9V6O"),
-        ElevenLabsPreset("Adam (Natural Male)", "pNInz6obpgDQGcFmaJgB"),
-        ElevenLabsPreset("Antoni (Calm Male)", "ErXwobaYiN019PkySvjV")
+        ElevenLabsPreset("Bella (Soft Cute Girl)", "EXAVITQu4vr4xnSDxMaL"),
+        ElevenLabsPreset("Rachel (Warm Girl)", "21m00Tcm4TlvDq8ikWAM"),
+        ElevenLabsPreset("Elli (Sweet Young Girl)", "MF3mGyEYCl7XYWbV9V6O"),
+        ElevenLabsPreset("Aria (Expressive Girl)", "9BWtsMINqrJLrRacOk9x"),
+        ElevenLabsPreset("Charlotte (Gentle Girl)", "XB0fDUnXU5powFXDhCwa")
     )
 
     private val client = OkHttpClient.Builder()
@@ -28,24 +34,83 @@ object ElevenLabsClient {
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
-    suspend fun verifyConnection(apiKey: String, voiceId: String): Result<String> = withContext(Dispatchers.IO) {
+    private fun fetchAccessibleFemaleVoice(apiKey: String): Pair<String, String>? {
+        val listReq = Request.Builder()
+            .url("https://api.elevenlabs.io/v1/voices")
+            .addHeader("xi-api-key", apiKey.trim())
+            .get()
+            .build()
+        return runCatching {
+            client.newCall(listReq).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val arr = json.optJSONArray("voices") ?: return null
+                var fallbackPair: Pair<String, String>? = null
+                for (i in 0 until arr.length()) {
+                    val v = arr.getJSONObject(i)
+                    val id = v.optString("voice_id")
+                    val name = v.optString("name")
+                    val labels = v.optJSONObject("labels")
+                    val gender = labels?.optString("gender").orEmpty().lowercase()
+                    if (id.isNotBlank() && fallbackPair == null) {
+                        fallbackPair = id to name.ifBlank { "Girl Voice" }
+                    }
+                    if (gender == "female" || name.lowercase() in listOf("bella", "rachel", "elli", "aria", "charlotte", "sarah", "matilda", "lily", "alice", "jessica")) {
+                        return@use id to name.ifBlank { "Girl Voice" }
+                    }
+                }
+                fallbackPair
+            }
+        }.getOrNull()
+    }
+
+    suspend fun verifyConnection(apiKey: String, voiceId: String): Result<ElevenLabsConnectionInfo> = withContext(Dispatchers.IO) {
         try {
-            require(apiKey.isNotBlank()) { "ElevenLabs API key is required." }
-            require(voiceId.isNotBlank()) { "ElevenLabs Voice ID is required." }
+            val cleanKey = apiKey.trim()
+            val cleanVoiceId = voiceId.trim().ifBlank { PRESET_VOICES.first().voiceId }
+            require(cleanKey.isNotBlank()) { "ElevenLabs API key is required." }
+
             val req = Request.Builder()
-                .url("https://api.elevenlabs.io/v1/voices/$voiceId")
-                .addHeader("xi-api-key", apiKey.trim())
+                .url("https://api.elevenlabs.io/v1/voices/$cleanVoiceId")
+                .addHeader("xi-api-key", cleanKey)
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(
-                        IllegalStateException("ElevenLabs HTTP ${resp.code}: ${body.take(160)}")
+                if (resp.isSuccessful) {
+                    val name = runCatching { JSONObject(body).optString("name") }.getOrNull().orEmpty().ifBlank { "Custom Girl Voice" }
+                    return@withContext Result.success(
+                        ElevenLabsConnectionInfo(
+                            message = "Connected to ElevenLabs voice: $name",
+                            resolvedVoiceId = cleanVoiceId,
+                            resolvedVoiceName = name
+                        )
                     )
                 }
-                val name = runCatching { JSONObject(body).optString("name") }.getOrNull().orEmpty()
-                Result.success(if (name.isNotBlank()) "Connected to voice: $name" else "Connected to ElevenLabs voice $voiceId")
+
+                // Handle voice_not_found by discovering a valid female voice in the user's account
+                if (resp.code == 400 || resp.code == 404 || body.contains("voice_not_found", ignoreCase = true)) {
+                    val discovered = fetchAccessibleFemaleVoice(cleanKey)
+                    if (discovered != null) {
+                        return@withContext Result.success(
+                            ElevenLabsConnectionInfo(
+                                message = "Voice ID '$cleanVoiceId' not in your library; auto-selected '${discovered.second}' (${discovered.first}).",
+                                resolvedVoiceId = discovered.first,
+                                resolvedVoiceName = discovered.second
+                            )
+                        )
+                    }
+                }
+
+                if (resp.code == 401) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Invalid ElevenLabs API key (HTTP 401). Please verify your key.")
+                    )
+                }
+
+                Result.failure(
+                    IllegalStateException("ElevenLabs HTTP ${resp.code}: ${body.take(140)}")
+                )
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -59,35 +124,58 @@ object ElevenLabsClient {
         text: String
     ): Result<File> = withContext(Dispatchers.IO) {
         try {
-            require(apiKey.isNotBlank() && voiceId.isNotBlank()) { "ElevenLabs credentials missing." }
-            val payload = JSONObject().apply {
-                put("text", text.take(1200))
-                put("model_id", "eleven_multilingual_v2")
-                put("voice_settings", JSONObject().apply {
-                    put("stability", 0.48)
-                    put("similarity_boost", 0.78)
-                })
-            }.toString()
+            val cleanKey = apiKey.trim()
+            var targetVoiceId = voiceId.trim().ifBlank { PRESET_VOICES.first().voiceId }
+            require(cleanKey.isNotBlank()) { "ElevenLabs credentials missing." }
 
-            val req = Request.Builder()
-                .url("https://api.elevenlabs.io/v1/text-to-speech/$voiceId")
-                .addHeader("xi-api-key", apiKey.trim())
-                .addHeader("Accept", "audio/mpeg")
-                .post(payload.toRequestBody("application/json".toMediaType()))
-                .build()
+            fun executeTts(vId: String): Pair<Int, ByteArray?> {
+                val payload = JSONObject().apply {
+                    put("text", text.take(1200))
+                    put("model_id", "eleven_multilingual_v2")
+                    put("voice_settings", JSONObject().apply {
+                        put("stability", 0.45)
+                        put("similarity_boost", 0.80)
+                    })
+                }.toString()
 
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    val err = resp.body?.string().orEmpty()
-                    return@withContext Result.failure(
-                        IllegalStateException("ElevenLabs synthesis error ${resp.code}: ${err.take(140)}")
-                    )
+                val req = Request.Builder()
+                    .url("https://api.elevenlabs.io/v1/text-to-speech/$vId")
+                    .addHeader("xi-api-key", cleanKey)
+                    .addHeader("Accept", "audio/mpeg")
+                    .post(payload.toRequestBody("application/json".toMediaType()))
+                    .build()
+
+                return client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        resp.code to resp.body?.bytes()
+                    } else {
+                        val err = resp.body?.string().orEmpty()
+                        resp.code to err.toByteArray()
+                    }
                 }
-                val bytes = resp.body?.bytes() ?: throw IllegalStateException("Empty audio stream")
-                val outFile = File(context.cacheDir, "lumi_tts_${System.currentTimeMillis()}.mp3")
-                outFile.writeBytes(bytes)
-                Result.success(outFile)
             }
+
+            var (code, bytes) = executeTts(targetVoiceId)
+            if (code !in 200..299 && (code == 400 || code == 404)) {
+                val discovered = fetchAccessibleFemaleVoice(cleanKey)
+                if (discovered != null && discovered.first != targetVoiceId) {
+                    targetVoiceId = discovered.first
+                    val retry = executeTts(targetVoiceId)
+                    code = retry.first
+                    bytes = retry.second
+                }
+            }
+
+            if (code !in 200..299 || bytes == null) {
+                val errMsg = bytes?.decodeToString()?.take(140).orEmpty()
+                return@withContext Result.failure(
+                    IllegalStateException("ElevenLabs synthesis error $code: $errMsg")
+                )
+            }
+
+            val outFile = File(context.cacheDir, "lumi_tts_${System.currentTimeMillis()}.mp3")
+            outFile.writeBytes(bytes)
+            Result.success(outFile)
         } catch (e: Exception) {
             Result.failure(e)
         }

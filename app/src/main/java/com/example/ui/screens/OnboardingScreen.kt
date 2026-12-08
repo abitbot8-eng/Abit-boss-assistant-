@@ -259,7 +259,7 @@ private fun WelcomePage(
     ) {
         Spacer(modifier = Modifier.height(10.dp))
         Image(
-            painter = painterResource(id = R.drawable.img_lumi_logo_1796627624290),
+            painter = painterResource(id = R.drawable.img_lumi_icon_custom),
             contentDescription = "LUMI AI Animated Logo",
             modifier = Modifier
                 .size(148.dp)
@@ -901,7 +901,7 @@ private fun StartAssistantPage(
         verticalArrangement = Arrangement.Center
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_lumi_logo_1796627624290),
+            painter = painterResource(id = R.drawable.img_lumi_icon_custom),
             contentDescription = "LUMI AI Emblem",
             modifier = Modifier
                 .size(180.dp)

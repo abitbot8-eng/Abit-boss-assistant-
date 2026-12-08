@@ -492,17 +492,17 @@ fun SettingsHubScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Settings & Customization", style = MaterialTheme.typography.headlineSmall)
+            Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
-                "Personalize LUMI's AI, voice, character, RGB lighting, wallpapers, privacy, and automation.",
+                "Customize LUMI's girl voice, language, RGB edge glow, and AI connections.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
-        // 1. Character, Gender Mode & Avatar Mode (Anime 3D vs Orb)
+        // 1. Voice, Language & Avatar Mode
         item {
-            SettingsCard("Character, Male/Female Mode & Orb") {
+            SettingsCard("Voice, Language & 3D Character") {
                 Text("Display Mode", style = MaterialTheme.typography.labelMedium, color = LumiPurple)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AvatarMode.entries.forEach { mode ->
@@ -513,17 +513,7 @@ fun SettingsHubScreen(
                         )
                     }
                 }
-                Text("Character Persona", style = MaterialTheme.typography.labelMedium, color = LumiPurple)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CharacterStyle.entries.forEach { style ->
-                        FilterChip(
-                            selected = prefs.characterStyle == style,
-                            onClick = { viewModel.setCharacterStyle(style) },
-                            label = { Text(style.displayName) }
-                        )
-                    }
-                }
-                Text("Voice Selection", style = MaterialTheme.typography.labelMedium, color = LumiPurple)
+                Text("Girl Voice Tone", style = MaterialTheme.typography.labelMedium, color = LumiPurple)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     VoiceStyle.entries.forEach { v ->
                         FilterChip(
@@ -533,28 +523,25 @@ fun SettingsHubScreen(
                         )
                     }
                 }
-                Button(onClick = { viewModel.testNaturalVoice() }) { Text("Preview Selected Voice") }
-            }
-        }
-
-        // 2. Emotion Engine
-        item {
-            SettingsCard("Emotion & Personality Engine") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LumiEmotion.entries.forEach { emo ->
+                Text("Language", style = MaterialTheme.typography.labelMedium, color = LumiPurple)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LumiLanguage.entries.forEach { lang ->
                         FilterChip(
-                            selected = prefs.emotion == emo,
-                            onClick = { viewModel.setEmotionPreview(emo) },
-                            label = { Text(emo.displayName) }
+                            selected = prefs.language == lang,
+                            onClick = { viewModel.setLanguage(lang) },
+                            label = { Text(lang.displayName) }
                         )
                     }
+                }
+                Button(onClick = { viewModel.testNaturalVoice() }) {
+                    Text("Preview Girl Voice")
                 }
             }
         }
 
-        // 3. RGB Lighting & Theme & Wallpaper Gallery
+        // 2. RGB Edge Lighting & Theme
         item {
-            SettingsCard("RGB Edge Lighting & Theme") {
+            SettingsCard("RGB Edge Lighting & Look") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     RgbLightingMode.entries.forEach { mode ->
                         FilterChip(
@@ -564,7 +551,7 @@ fun SettingsHubScreen(
                         )
                     }
                 }
-                Text("App Theme", style = MaterialTheme.typography.labelMedium, color = LumiPurple)
+                Text("Theme", style = MaterialTheme.typography.labelMedium, color = LumiPurple)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppThemeStyle.entries.forEach { t ->
                         FilterChip(
@@ -574,11 +561,7 @@ fun SettingsHubScreen(
                         )
                     }
                 }
-            }
-        }
-
-        item {
-            SettingsCard("Wallpaper Gallery") {
+                Text("Wallpaper", style = MaterialTheme.typography.labelMedium, color = LumiPurple)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -615,11 +598,11 @@ fun SettingsHubScreen(
             }
         }
 
-        // 4. AI Configuration: Gemini + ElevenLabs + Voice ID
+        // 3. AI Configuration (Gemini + ElevenLabs)
         item {
-            SettingsCard("AI Configuration (Gemini & ElevenLabs)") {
-                Text("Gemini Status: $geminiStatus", style = MaterialTheme.typography.bodySmall, color = EmeraldReady)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsCard("AI & ElevenLabs Setup") {
+                Text("Gemini Status: $geminiStatus", style = MaterialTheme.typography.bodySmall, color = LumiPurple)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("gemini-4-hydrogen", "gemini-3.8-flash").forEach { m ->
                         FilterChip(
                             selected = prefs.geminiModelId == m,
@@ -635,7 +618,7 @@ fun SettingsHubScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Enable ElevenLabs Voice", style = MaterialTheme.typography.titleSmall)
+                    Text("ElevenLabs Voice (Optional)", style = MaterialTheme.typography.titleSmall)
                     Switch(
                         checked = prefs.elevenLabsEnabled,
                         onCheckedChange = { en -> viewModel.updatePreferences { it.copy(elevenLabsEnabled = en) } }
@@ -653,7 +636,7 @@ fun SettingsHubScreen(
                         val nextIdx = (ElevenLabsClient.PRESET_VOICES.indexOfFirst { it.voiceId == elevenVoiceInput } + 1) %
                             ElevenLabsClient.PRESET_VOICES.size
                         elevenVoiceInput = ElevenLabsClient.PRESET_VOICES[nextIdx].voiceId
-                    }) { Text("Fill") }
+                    }) { Text("Preset") }
                 }
                 OutlinedTextField(
                     value = elevenKeyInput,
@@ -673,20 +656,15 @@ fun SettingsHubScreen(
             }
         }
 
-        // 5. Quick Links for Owner Voice, Wake Word, Language, Accessibility, Permissions, Memory Vault, Privacy, Automation
+        // 4. Essential Security, Wake Word & Cloud Sync
         item {
-            SettingsCard("System, Security & Shortcuts") {
+            SettingsCard("Wake Word, Permissions & Cloud") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onNavigateRoute("automation_center") }) { Text("Owner Voice & Wake Word") }
-                    OutlinedButton(onClick = { onNavigateRoute("language") }) { Text("Language") }
-                    OutlinedButton(onClick = { onNavigateRoute("permissions") }) { Text("Permissions Center") }
-                    OutlinedButton(onClick = { onNavigateRoute("memory_vault") }) { Text("Memory Vault") }
-                    OutlinedButton(onClick = {
-                        DeviceActionHelper.openSystemSettings(context, Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                    }) { Text("Accessibility") }
+                    OutlinedButton(onClick = { onNavigateRoute("automation_center") }) { Text("Wake Word & SMS") }
+                    OutlinedButton(onClick = { onNavigateRoute("permissions") }) { Text("Permissions") }
+                    OutlinedButton(onClick = { onNavigateRoute("emergency_center") }) { Text("SOS Contacts") }
                 }
 
-                Spacer(Modifier.height(6.dp))
                 if (currentUser != null) {
                     Text("Signed in: ${currentUser?.email}", style = MaterialTheme.typography.bodySmall, color = EmeraldReady)
                     OutlinedButton(onClick = {
@@ -706,7 +684,7 @@ fun SettingsHubScreen(
             }
         }
 
-        // 6. About LUMI AI & Creator AABIT BOSS
+        // 5. About LUMI AI & Creator AABIT BOSS
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -720,7 +698,7 @@ fun SettingsHubScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.img_lumi_logo_1796627624290),
+                        painter = painterResource(id = R.drawable.img_lumi_icon_custom),
                         contentDescription = "LUMI AI Logo",
                         modifier = Modifier
                             .size(64.dp)
@@ -735,8 +713,7 @@ fun SettingsHubScreen(
                             Icon(Icons.Rounded.Verified, contentDescription = null, tint = LumiCyan, modifier = Modifier.size(18.dp))
                         }
                         Text("Your World, Your Voice, Your AI.", style = MaterialTheme.typography.bodySmall, color = LumiPurple)
-                        Text("I was created by AABIT BOSS.", style = MaterialTheme.typography.titleSmall, color = LumiPink)
-                        Text("Package: com.lumi.ai • Android 12+", style = MaterialTheme.typography.labelSmall)
+                        Text("Created by AABIT BOSS", style = MaterialTheme.typography.titleSmall, color = LumiPink)
                     }
                 }
             }

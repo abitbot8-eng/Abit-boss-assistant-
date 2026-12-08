@@ -108,13 +108,34 @@ object DeviceActionHelper {
     }
 
     fun openYouTube(context: Context, searchQuery: String = ""): Boolean {
-        val url = if (searchQuery.isBlank()) {
+        val cleanQuery = searchQuery.trim()
+        val url = if (cleanQuery.isBlank()) {
             "https://www.youtube.com"
         } else {
-            "https://www.youtube.com/results?search_query=${Uri.encode(searchQuery.trim())}"
+            "https://www.youtube.com/results?search_query=${Uri.encode(cleanQuery)}"
         }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+        val ytAppIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            setPackage("com.google.android.youtube")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { context.startActivity(ytAppIntent); true }.getOrDefault(false)) {
+            return true
+        }
+        val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { context.startActivity(fallback); true }.getOrDefault(false)
+    }
+
+    fun setFlashlight(context: Context, enabled: Boolean): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
+                ?: return false
+            val torchId = cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id)
+                    .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return false
+            cm.setTorchMode(torchId, enabled)
+            true
+        }.getOrDefault(false)
     }
 
     fun shareVideoToYouTube(context: Context, videoUri: Uri, title: String, description: String): Boolean {

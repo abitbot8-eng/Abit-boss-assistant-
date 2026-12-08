@@ -279,7 +279,7 @@ fun VoiceCallScreen(
                     bg = Color(0xFFE0F7FA),
                     tint = LumiCyan,
                     testTag = "call_interrupt_button",
-                    onClick = { viewModel.startVoiceCallSession() }
+                    onClick = { viewModel.startVoiceCallSession(speakGreeting = false) }
                 )
 
                 Surface(

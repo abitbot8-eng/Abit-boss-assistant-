@@ -28,24 +28,20 @@ enum class LumiEmotion(val displayName: String, val badgeText: String) {
 }
 
 enum class CharacterStyle(val displayName: String, val isMale: Boolean, val subtitle: String) {
-    CUTE_ANIME_GIRL("Cute Anime Girl", false, "Warm pastel twin-tails & bright eyes"),
-    ELEGANT_ANIME_GIRL("Elegant Anime Girl", false, "Flowing lavender hair & serene poise"),
-    FUTURISTIC_ANIME_GIRL("Futuristic Anime Girl", false, "Holographic cyber visor & neon highlights"),
-    CUTE_ANIME_BOY("Cute Anime Boy", true, "Friendly tousled silver-violet hair"),
-    ELEGANT_ANIME_BOY("Elegant Anime Boy", true, "Sharp indigo-lavender styling & calm aura")
+    CUTE_ANIME_GIRL("Cute Anime Girl", false, "3D neon cat-ear girl & sparkling eyes"),
+    ELEGANT_ANIME_GIRL("Elegant Anime Girl", false, "Graceful 3D lavender anime companion"),
+    FUTURISTIC_ANIME_GIRL("Futuristic Anime Girl", false, "Cyber neon headphones & glowing aura")
 }
 
 enum class VoiceStyle(val displayName: String, val isMale: Boolean, val pitch: Float, val speed: Float) {
-    CUTE_FEMALE("Cute Female", false, 1.14f, 1.04f),
-    SOFT_FEMALE("Soft Female", false, 1.06f, 0.96f),
-    NATURAL_FEMALE("Natural Female", false, 1.02f, 1.00f),
-    MALE("Male", true, 0.88f, 1.00f),
-    CALM_MALE("Calm Male", true, 0.84f, 0.94f),
-    CUSTOM_VOICE("Custom Voice", false, 1.00f, 1.00f)
+    CUTE_FEMALE("Cute Girl Voice", false, 1.18f, 1.03f),
+    SOFT_FEMALE("Soft Sweet Girl", false, 1.12f, 0.96f),
+    NATURAL_FEMALE("Natural Girl Voice", false, 1.08f, 1.00f),
+    CUSTOM_VOICE("Custom Voice", false, 1.10f, 1.00f)
 }
 
 enum class AvatarMode(val displayName: String) {
-    ANIME_3D("3D Anime Character"),
+    ANIME_3D("3D Anime Girl"),
     ANIMATED_ORB("Animated Orb")
 }
 
@@ -83,8 +79,8 @@ data class UserProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
     val ownerName: String = "Owner",
-    val preferredLanguage: String = LumiLanguage.ENGLISH.name,
-    val preferredVoice: String = VoiceStyle.NATURAL_FEMALE.displayName,
+    val preferredLanguage: String = LumiLanguage.HINGLISH.name,
+    val preferredVoice: String = VoiceStyle.CUTE_FEMALE.displayName,
     val characterStyle: String = CharacterStyle.CUTE_ANIME_GIRL.displayName,
     val wakePhrase: String = "LUMI TURN ON",
     val avatarMode: String = AvatarMode.ANIME_3D.name,
@@ -144,9 +140,9 @@ data class LumiPreferences(
     val onboardingCompleted: Boolean = false,
     val termsAccepted: Boolean = false,
     val ownerName: String = "",
-    val language: LumiLanguage = LumiLanguage.ENGLISH,
+    val language: LumiLanguage = LumiLanguage.HINGLISH,
     val characterStyle: CharacterStyle = CharacterStyle.CUTE_ANIME_GIRL,
-    val voiceStyle: VoiceStyle = VoiceStyle.NATURAL_FEMALE,
+    val voiceStyle: VoiceStyle = VoiceStyle.CUTE_FEMALE,
     val avatarMode: AvatarMode = AvatarMode.ANIME_3D,
     val emotion: LumiEmotion = LumiEmotion.HAPPY,
     val rgbLightingMode: RgbLightingMode = RgbLightingMode.RAINBOW,

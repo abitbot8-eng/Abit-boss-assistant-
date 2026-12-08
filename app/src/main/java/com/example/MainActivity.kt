@@ -180,6 +180,7 @@ private fun LumiMainShell(viewModel: LumiViewModel) {
     val listenAmp by viewModel.voiceEngine.listeningAmplitude.collectAsStateWithLifecycle()
     val voiceCallActive by viewModel.voiceCallActive.collectAsStateWithLifecycle()
     val toastBanner by viewModel.toastBanner.collectAsStateWithLifecycle()
+    val pendingNavRoute by viewModel.pendingNavRoute.collectAsStateWithLifecycle()
 
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -191,6 +192,14 @@ private fun LumiMainShell(viewModel: LumiViewModel) {
         if (toastBanner != null) {
             delay(3600)
             viewModel.clearBanner()
+        }
+    }
+
+    LaunchedEffect(pendingNavRoute) {
+        val target = pendingNavRoute
+        if (!target.isNullOrBlank()) {
+            viewModel.consumePendingNavRoute()
+            navController.navigate(target) { launchSingleTop = true }
         }
     }
 
@@ -215,7 +224,10 @@ private fun LumiMainShell(viewModel: LumiViewModel) {
     val primaryTabs = setOf("home", "chat", "settings", "updates")
     val showBottomBar = currentRoute in primaryTabs
     val activeAmp = maxOf(speakAmp, listenAmp)
-    val rgbActive = status == AssistantStatus.SPEAKING || status == AssistantStatus.LISTENING
+    val rgbActive = status == AssistantStatus.SPEAKING ||
+        status == AssistantStatus.LISTENING ||
+        status == AssistantStatus.THINKING ||
+        voiceCallActive
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -619,7 +631,7 @@ private fun LumiDrawerContent(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
                 Image(
-                    painter = painterResource(id = R.drawable.img_lumi_logo_1796627624290),
+                    painter = painterResource(id = R.drawable.img_lumi_icon_custom),
                     contentDescription = "LUMI AI",
                     modifier = Modifier
                         .size(52.dp)

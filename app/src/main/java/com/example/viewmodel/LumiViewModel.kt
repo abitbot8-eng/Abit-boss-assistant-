@@ -2,7 +2,10 @@ package com.example.viewmodel
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.media.AudioManager
+import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
@@ -140,6 +143,9 @@ class LumiViewModel @JvmOverloads constructor(
     private val _toastBanner = MutableStateFlow<String?>(null)
     val toastBanner: StateFlow<String?> = _toastBanner.asStateFlow()
 
+    private val _pendingNavRoute = MutableStateFlow<String?>(null)
+    val pendingNavRoute: StateFlow<String?> = _pendingNavRoute.asStateFlow()
+
     private var cloudSyncJobs: List<Job> = emptyList()
 
     private val authListener = FirebaseAuth.AuthStateListener { auth ->
@@ -239,6 +245,10 @@ class LumiViewModel @JvmOverloads constructor(
         _toastBanner.value = null
     }
 
+    fun consumePendingNavRoute() {
+        _pendingNavRoute.value = null
+    }
+
     fun clearError() {
         _aiError.value = null
     }
@@ -300,13 +310,13 @@ class LumiViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             _elevenLabsStatus.value = "Connecting to ElevenLabs..."
             val res = ElevenLabsClient.verifyConnection(apiKey, voiceId)
-            res.onSuccess { msg ->
-                _elevenLabsStatus.value = msg
+            res.onSuccess { info ->
+                _elevenLabsStatus.value = info.message
                 prefsRepo.update {
                     it.copy(
                         elevenLabsEnabled = true,
                         elevenLabsApiKey = apiKey.trim(),
-                        elevenLabsVoiceId = voiceId.trim()
+                        elevenLabsVoiceId = info.resolvedVoiceId
                     )
                 }
             }.onFailure { err ->
@@ -318,15 +328,15 @@ class LumiViewModel @JvmOverloads constructor(
     fun testNaturalVoice() {
         val prefs = preferences.value
         val sample = when (prefs.language) {
-            LumiLanguage.HINDI -> "नमस्ते! मैं लूमी हूँ, आपकी पर्सनल एआई साथी। मुझे आबित बॉस ने बनाया है।"
-            LumiLanguage.NEPALI -> "नमस्ते! म लुमी हुँ, तपाईंको एआई साथी। मलाई आबित बसले बनाउनुभएको हो।"
-            LumiLanguage.HINGLISH -> "Hello! Main LUMI hoon, aapki AI companion. Mujhe AABIT BOSS ne banaya hai!"
-            LumiLanguage.ENGLISH -> "Hello! I am LUMI AI, your personal companion. I was created by AABIT BOSS."
+            LumiLanguage.HINDI -> "नमस्ते बॉस! मैं लूमी हूँ, आपकी पर्सनल एआई साथी। मुझे आबित बॉस ने बनाया है।"
+            LumiLanguage.NEPALI -> "नमस्ते बस! म लुमी हुँ, तपाईंको एआई साथी। मलाई आबित बसले बनाउनुभएको हो।"
+            LumiLanguage.HINGLISH -> "Hello Boss! Main LUMI hoon, aapki AI companion. Mujhe AABIT BOSS ne banaya hai!"
+            LumiLanguage.ENGLISH -> "Hello Boss! I am LUMI AI, your personal companion. I was created by AABIT BOSS."
         }
         voiceEngine.speak(sample, prefs)
     }
 
-    fun startVoiceCallSession() {
+    fun startVoiceCallSession(speakGreeting: Boolean = true) {
         _voiceCallActive.value = true
         _voiceCallMuted.value = false
         voiceEngine.setSpeakerphoneOn(_speakerphoneOn.value)
@@ -336,18 +346,21 @@ class LumiViewModel @JvmOverloads constructor(
         if (prefs.silentMode) {
             updatePreferences { it.copy(silentMode = false) }
         }
-        val greeting = when (prefs.language) {
-            LumiLanguage.HINDI -> "नमस्ते! बताइए, मैं आपकी क्या मदद कर सकती हूँ?"
-            LumiLanguage.NEPALI -> "नमस्ते! भन्नुहोस्, म तपाईंलाई कसरी मद्दत गरूँ?"
-            LumiLanguage.HINGLISH -> "Hello! Kaise ho? Batao main aapki kya help kar sakti hoon?"
-            LumiLanguage.ENGLISH -> "Hello! How can I help you?"
-        }
-        voiceEngine.speak(greeting, prefs.copy(silentMode = false)) {
-            if (_voiceCallActive.value && !_voiceCallMuted.value) {
-                startContinuousVoiceCapture()
+        if (speakGreeting) {
+            val greeting = when (prefs.language) {
+                LumiLanguage.HINDI -> "नमस्ते बॉस! बताइए, मैं आपकी क्या मदद कर सकती हूँ?"
+                LumiLanguage.NEPALI -> "नमस्ते बस! भन्नुहोस्, म तपाईंलाई कसरी मद्दत गरूँ?"
+                LumiLanguage.HINGLISH -> "Hello Boss! Batao main aapki kya help kar sakti hoon?"
+                LumiLanguage.ENGLISH -> "Hello Boss! How can I help you today?"
             }
+            voiceEngine.speak(greeting, prefs.copy(silentMode = false)) {
+                if (_voiceCallActive.value && !_voiceCallMuted.value) {
+                    startContinuousVoiceCapture()
+                }
+            }
+        } else {
+            startContinuousVoiceCapture()
         }
-        startContinuousVoiceCapture()
     }
 
     private fun startContinuousVoiceCapture() {
@@ -470,6 +483,14 @@ class LumiViewModel @JvmOverloads constructor(
                 _aiError.value = errMsg
                 _currentEmotion.value = LumiEmotion.CONCERNED
                 _assistantStatus.value = AssistantStatus.READY
+                if (speakReply && !prefs.silentMode) {
+                    val offlineReply = when (prefs.language) {
+                        LumiLanguage.HINDI -> "एआई क्लाउड अभी कनेक्ट नहीं है, लेकिन मैं ऐप्स खोल सकती हूँ, यूट्यूब चला सकती हूँ और कॉल लगा सकती हूँ!"
+                        LumiLanguage.HINGLISH -> "Cloud AI abhi connected nahi hai, lekin main apps khol sakti hoon, YouTube chala sakti hoon aur calls turant kar sakti hoon!"
+                        else -> "Cloud AI is offline right now, but I can still open apps, play YouTube, scan, and place calls instantly."
+                    }
+                    voiceEngine.speak(offlineReply, prefs)
+                }
             }
         }
     }
@@ -501,7 +522,7 @@ class LumiViewModel @JvmOverloads constructor(
                 LocalVoiceCommand.WakeFromSilent -> {
                     prefsRepo.update { it.copy(silentMode = false) }
                     _assistantStatus.value = AssistantStatus.READY
-                    reply = "I am back online! How can I help you?"
+                    reply = "I am back online Boss! How can I help you?"
                     emotion = LumiEmotion.EXCITED
                 }
                 is LocalVoiceCommand.SwitchLanguage -> {
@@ -513,68 +534,115 @@ class LumiViewModel @JvmOverloads constructor(
                         LumiLanguage.ENGLISH -> "Got it! I will speak in English now."
                     }
                 }
-                is LocalVoiceCommand.SwitchGenderMode -> {
-                    val nextChar = if (cmd.male) CharacterStyle.CUTE_ANIME_BOY else CharacterStyle.CUTE_ANIME_GIRL
-                    val nextVoice = if (cmd.male) VoiceStyle.MALE else VoiceStyle.NATURAL_FEMALE
-                    prefsRepo.update { it.copy(characterStyle = nextChar, voiceStyle = nextVoice) }
-                    reply = if (cmd.male) {
-                        "Switched to male voice and ${nextChar.displayName} character."
-                    } else {
-                        "Switched to female voice and ${nextChar.displayName} character."
-                    }
-                }
                 LocalVoiceCommand.EmergencyCall -> {
                     emotion = LumiEmotion.CONCERNED
                     val firstTrusted = cloudEmergencyContacts.value.firstOrNull()?.phoneNumber
                         ?: localEmergencyContacts.value.firstOrNull()?.phoneNumber
                     if (!firstTrusted.isNullOrBlank()) {
                         DeviceActionHelper.placeAuthorizedCall(appContext, firstTrusted)
-                        reply = "Opening emergency call to your trusted contact now."
+                        reply = "Calling your trusted emergency contact now."
                     } else {
                         DeviceActionHelper.openDialer(appContext, "112")
-                        reply = "Opening emergency dialer now. Configure trusted contacts in Emergency Center."
+                        reply = "Opening emergency dialer 112 right now."
                     }
                 }
                 LocalVoiceCommand.OpenPhoneDialer -> {
                     DeviceActionHelper.openDialer(appContext)
-                    reply = "Opening the phone dialer."
+                    reply = "Opening phone dialer."
                 }
                 is LocalVoiceCommand.CallContact -> {
-                    val matches = DeviceActionHelper.searchContacts(appContext, cmd.targetName)
-                    val first = matches.firstOrNull()
-                    if (first != null) {
-                        DeviceActionHelper.placeAuthorizedCall(appContext, first.phoneNumber)
-                        reply = "Opening call to ${first.name}."
+                    val digitsOnly = cmd.targetName.filter { it.isDigit() || it == '+' }
+                    if (digitsOnly.length >= 3 && cmd.targetName.replace(" ", "").all { it.isDigit() || it == '+' }) {
+                        DeviceActionHelper.placeAuthorizedCall(appContext, digitsOnly)
+                        reply = "Calling $digitsOnly now."
                     } else {
-                        val emergencyMatch = localEmergencyContacts.value.firstOrNull {
-                            it.name.contains(cmd.targetName, ignoreCase = true) ||
-                                it.relationship.contains(cmd.targetName, ignoreCase = true)
-                        }
-                        if (emergencyMatch != null) {
-                            DeviceActionHelper.placeAuthorizedCall(appContext, emergencyMatch.phoneNumber)
-                            reply = "Opening call to ${emergencyMatch.name}."
+                        val matches = DeviceActionHelper.searchContacts(appContext, cmd.targetName)
+                        val first = matches.firstOrNull()
+                        if (first != null) {
+                            DeviceActionHelper.placeAuthorizedCall(appContext, first.phoneNumber)
+                            reply = "Calling ${first.name} now."
                         } else {
-                            DeviceActionHelper.openDialer(appContext)
-                            reply = "Could not find ${cmd.targetName} in contacts. Opened dialer for you."
-                            emotion = LumiEmotion.APOLOGETIC
+                            val emergencyMatch = localEmergencyContacts.value.firstOrNull {
+                                it.name.contains(cmd.targetName, ignoreCase = true) ||
+                                    it.relationship.contains(cmd.targetName, ignoreCase = true)
+                            }
+                            if (emergencyMatch != null) {
+                                DeviceActionHelper.placeAuthorizedCall(appContext, emergencyMatch.phoneNumber)
+                                reply = "Calling ${emergencyMatch.name} now."
+                            } else {
+                                DeviceActionHelper.openDialer(appContext)
+                                reply = "Opened phone dialer for ${cmd.targetName}."
+                                emotion = LumiEmotion.APOLOGETIC
+                            }
                         }
                     }
                 }
                 is LocalVoiceCommand.OpenYouTubeSearch -> {
                     DeviceActionHelper.openYouTube(appContext, cmd.query)
-                    reply = if (cmd.query.isBlank()) "Opening YouTube." else "Searching YouTube for ${cmd.query}."
+                    reply = if (cmd.query.isBlank()) "Opening YouTube." else "Playing ${cmd.query} on YouTube."
+                    emotion = LumiEmotion.EXCITED
+                }
+                is LocalVoiceCommand.OpenApp -> {
+                    val launchedLabel = launchAppByVoiceQuery(cmd.appName)
+                    if (launchedLabel != null) {
+                        reply = "Opening $launchedLabel."
+                        emotion = LumiEmotion.EXCITED
+                    } else {
+                        reply = "${cmd.appName} app phone mein nahi mila."
+                        emotion = LumiEmotion.APOLOGETIC
+                    }
+                }
+                LocalVoiceCommand.OpenScanner -> {
+                    onNavigateRoute?.invoke("ai_camera") ?: run { _pendingNavRoute.value = "ai_camera" }
+                    reply = "Opening AI Camera Scanner."
+                    emotion = LumiEmotion.EXCITED
                 }
                 LocalVoiceCommand.OpenSettings -> {
-                    onNavigateRoute?.invoke("settings")
+                    onNavigateRoute?.invoke("settings") ?: run { _pendingNavRoute.value = "settings" }
                     reply = "Opening LUMI Settings."
+                }
+                is LocalVoiceCommand.ToggleFlashlight -> {
+                    val ok = DeviceActionHelper.setFlashlight(appContext, cmd.enabled)
+                    reply = if (ok) {
+                        if (cmd.enabled) "Torch light on kar di hai." else "Torch light off kar di hai."
+                    } else {
+                        "Flashlight control unavailable on this device."
+                    }
+                }
+                is LocalVoiceCommand.AdjustVolume -> {
+                    val dir = if (cmd.direction > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+                    DeviceActionHelper.adjustVolume(appContext, dir)
+                    reply = if (cmd.direction > 0) "Volume badha diya." else "Volume kam kar diya."
+                }
+                is LocalVoiceCommand.MediaControl -> {
+                    val key = if (cmd.action == "next") KeyEvent.KEYCODE_MEDIA_NEXT else KeyEvent.KEYCODE_MEDIA_PAUSE
+                    DeviceActionHelper.sendMediaKey(appContext, key)
+                    reply = if (cmd.action == "next") "Next track." else "Music paused."
                 }
                 LocalVoiceCommand.ReadVisibleScreen -> {
                     val snap = LumiAccessibilityService.instance?.captureCurrentScreen()
                     reply = if (snap != null && snap.visibleTexts.isNotEmpty()) {
                         "Screen content: ${snap.visibleTexts.take(6).joinToString(", ")}"
                     } else {
-                        "Enable LUMI Accessibility Service in Screen Reader to inspect other apps."
+                        "Please enable LUMI Accessibility Service to read other apps."
                     }
+                }
+                is LocalVoiceCommand.QuickGreeting -> {
+                    reply = when (cmd.kind) {
+                        "hello" -> when (prefs.language) {
+                            LumiLanguage.HINDI -> "नमस्ते बॉस! बताइए आज मैं आपकी क्या मदद कर सकती हूँ?"
+                            LumiLanguage.NEPALI -> "नमस्ते बस! भन्नुहोस् आज के मद्दत गरूँ?"
+                            LumiLanguage.HINGLISH -> "Hello Boss! Bolo kya kaam karoon aapke liye?"
+                            LumiLanguage.ENGLISH -> "Hello Boss! What can I do for you?"
+                        }
+                        "how_are_you" -> when (prefs.language) {
+                            LumiLanguage.HINDI -> "मैं बिल्कुल बढ़िया हूँ बॉस! हमेशा आपकी मदद के लिए तैयार हूँ।"
+                            else -> "Main bilkul mast hoon Boss! Bolo kaunsa kaam karna hai?"
+                        }
+                        "identity" -> "Main LUMI AI hoon, aapki personal assistant! Mujhe AABIT BOSS ne banaya hai."
+                        else -> "Welcome Boss! Kuch aur kaam ho to batao."
+                    }
+                    emotion = LumiEmotion.PLAYFUL
                 }
             }
 
@@ -591,6 +659,52 @@ class LumiViewModel @JvmOverloads constructor(
                 voiceEngine.speak(reply, preferences.value)
             }
         }
+    }
+
+    private fun launchAppByVoiceQuery(rawName: String): String? {
+        val q = rawName.trim().lowercase()
+        val apps = _installedApps.value.ifEmpty {
+            DeviceActionHelper.queryLaunchableApps(appContext).also { _installedApps.value = it }
+        }
+        val aliasPackages = mapOf(
+            "whatsapp" to "com.whatsapp",
+            "wa" to "com.whatsapp",
+            "instagram" to "com.instagram.android",
+            "insta" to "com.instagram.android",
+            "youtube" to "com.google.android.youtube",
+            "yt" to "com.google.android.youtube",
+            "chrome" to "com.android.chrome",
+            "browser" to "com.android.chrome",
+            "spotify" to "com.spotify.music",
+            "facebook" to "com.facebook.katana",
+            "fb" to "com.facebook.katana",
+            "telegram" to "org.telegram.messenger",
+            "maps" to "com.google.android.apps.maps",
+            "gmail" to "com.google.android.gm",
+            "play store" to "com.android.vending",
+            "playstore" to "com.android.vending",
+            "termux" to "com.termux"
+        )
+
+        aliasPackages[q]?.let { pkg ->
+            if (DeviceActionHelper.launchApp(appContext, pkg)) {
+                return apps.firstOrNull { it.packageName == pkg }?.label ?: rawName
+            }
+        }
+        if (q == "settings" || q == "setting") {
+            DeviceActionHelper.openSystemSettings(appContext, Settings.ACTION_SETTINGS)
+            return "Android Settings"
+        }
+
+        val match = apps.firstOrNull { it.label.equals(q, ignoreCase = true) }
+            ?: apps.firstOrNull { it.label.lowercase().startsWith(q) }
+            ?: apps.firstOrNull { it.label.lowercase().contains(q) || q.contains(it.label.lowercase()) }
+            ?: apps.firstOrNull { it.packageName.lowercase().contains(q) }
+
+        if (match != null && DeviceActionHelper.launchApp(appContext, match.packageName)) {
+            return match.label
+        }
+        return null
     }
 
     fun addMemory(title: String, content: String, category: String, pinned: Boolean) {

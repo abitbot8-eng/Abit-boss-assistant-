@@ -61,9 +61,37 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `call contact regex parses contact name cleanly`() {
+    fun `call contact regex parses English and Hindi call commands`() {
         val cmd = LumiCommandRouter.match("LUMI call Papa", "LUMI TURN ON")
         assertTrue(cmd is LocalVoiceCommand.CallContact)
         assertEquals("papa", (cmd as LocalVoiceCommand.CallContact).targetName)
+
+        val hindiCmd = LumiCommandRouter.match("Papa ko call lagao", "LUMI TURN ON")
+        assertTrue(hindiCmd is LocalVoiceCommand.CallContact)
+        assertEquals("papa", (hindiCmd as LocalVoiceCommand.CallContact).targetName)
+    }
+
+    @Test
+    fun `open app youtube song scanner and flashlight commands match locally`() {
+        assertEquals(
+            LocalVoiceCommand.OpenApp("whatsapp"),
+            LumiCommandRouter.match("open whatsapp", "LUMI TURN ON")
+        )
+        assertEquals(
+            LocalVoiceCommand.OpenApp("instagram"),
+            LumiCommandRouter.match("Instagram kholo", "LUMI TURN ON")
+        )
+        assertEquals(
+            LocalVoiceCommand.OpenYouTubeSearch("kesariya"),
+            LumiCommandRouter.match("play kesariya on youtube", "LUMI TURN ON")
+        )
+        assertEquals(
+            LocalVoiceCommand.OpenScanner,
+            LumiCommandRouter.match("open scanner", "LUMI TURN ON")
+        )
+        assertEquals(
+            LocalVoiceCommand.ToggleFlashlight(true),
+            LumiCommandRouter.match("torch on", "LUMI TURN ON")
+        )
     }
 }

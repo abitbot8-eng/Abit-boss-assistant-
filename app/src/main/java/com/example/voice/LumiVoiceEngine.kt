@@ -25,7 +25,6 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.model.LumiLanguage
 import com.example.model.LumiPreferences
-import com.example.model.VoiceStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,6 +48,7 @@ class LumiVoiceEngine(
     private val scope: CoroutineScope
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -71,14 +71,20 @@ class LumiVoiceEngine(
     private val _partialTranscript = MutableStateFlow("")
     val partialTranscript: StateFlow<String> = _partialTranscript.asStateFlow()
 
-    private val _voiceEngineStatus = MutableStateFlow("Natural Voice Ready")
+    private val _voiceEngineStatus = MutableStateFlow("Girl Voice Ready")
     val voiceEngineStatus: StateFlow<String> = _voiceEngineStatus.asStateFlow()
 
     private var onFinalTranscriptCallback: ((String) -> Unit)? = null
     private var onListeningErrorCallback: ((String) -> Unit)? = null
+    private var onSpeakFinishedCallback: (() -> Unit)? = null
     private var continuousMode = false
     private var muted = false
     private var latestPrefs = LumiPreferences()
+    private var consecutiveErrors = 0
+    private var beepStreamsMuted = false
+
+    private val pendingRestartRunnable = Runnable { startRecognitionInternal() }
+    private val unmuteBeepRunnable = Runnable { unmuteRecognitionBeepStreams() }
 
     init {
         initTts()
@@ -86,14 +92,14 @@ class LumiVoiceEngine(
 
     fun updatePreferences(prefs: LumiPreferences) {
         latestPrefs = prefs
-        if (ttsReady) applyTtsVoice(prefs)
+        if (ttsReady) applyTtsVoice(prefs, sampleText = "")
     }
 
     private fun initTts() {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ttsReady = true
-                applyTtsVoice(latestPrefs)
+                applyTtsVoice(latestPrefs, sampleText = "")
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         _isSpeaking.value = true
@@ -103,8 +109,13 @@ class LumiVoiceEngine(
                     override fun onDone(utteranceId: String?) {
                         stopLipSync()
                         _isSpeaking.value = false
-                        if (continuousMode && !muted) {
-                            mainHandler.postDelayed({ startRecognitionInternal() }, 280L)
+                        val cb = onSpeakFinishedCallback
+                        onSpeakFinishedCallback = null
+                        mainHandler.post {
+                            cb?.invoke()
+                            if (continuousMode && !muted) {
+                                scheduleRecognitionRestart(340L)
+                            }
                         }
                     }
 
@@ -112,13 +123,21 @@ class LumiVoiceEngine(
                     override fun onError(utteranceId: String?) {
                         stopLipSync()
                         _isSpeaking.value = false
+                        val cb = onSpeakFinishedCallback
+                        onSpeakFinishedCallback = null
+                        mainHandler.post {
+                            cb?.invoke()
+                            if (continuousMode && !muted) {
+                                scheduleRecognitionRestart(450L)
+                            }
+                        }
                     }
 
                     override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-                        _speakingAmplitude.value = (0.45f + ((end - start).coerceAtMost(10) / 18f)).coerceIn(0.3f, 0.95f)
+                        _speakingAmplitude.value = (0.45f + ((end - start).coerceAtMost(10) / 18f)).coerceIn(0.35f, 0.95f)
                     }
                 })
-                _voiceEngineStatus.value = "Natural Neural Voice Ready"
+                _voiceEngineStatus.value = "Girl Neural Voice Ready"
             } else {
                 ttsReady = false
                 _voiceEngineStatus.value = "System TTS unavailable on device"
@@ -126,54 +145,96 @@ class LumiVoiceEngine(
         }
     }
 
-    private fun applyTtsVoice(prefs: LumiPreferences) {
+    private fun containsDevanagari(text: String): Boolean {
+        return text.any { it in '\u0900'..'\u097F' }
+    }
+
+    private fun applyTtsVoice(prefs: LumiPreferences, sampleText: String) {
         val engine = tts ?: return
-        val locale = when (prefs.language) {
-            LumiLanguage.HINDI -> Locale("hi", "IN")
-            LumiLanguage.NEPALI -> Locale("ne", "NP")
-            LumiLanguage.HINGLISH -> Locale("hi", "IN")
-            LumiLanguage.ENGLISH -> Locale("en", "IN")
+        val hasDevanagari = containsDevanagari(sampleText)
+        val locale = when {
+            hasDevanagari && prefs.language == LumiLanguage.NEPALI -> Locale("ne", "NP")
+            hasDevanagari -> Locale("hi", "IN")
+            prefs.language == LumiLanguage.HINDI -> Locale("hi", "IN")
+            prefs.language == LumiLanguage.NEPALI -> Locale("ne", "NP")
+            else -> Locale("en", "IN")
         }
         val langResult = engine.setLanguage(locale)
         if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-            engine.setLanguage(Locale.US)
+            if (locale.language == "ne") {
+                engine.setLanguage(Locale("hi", "IN"))
+            } else {
+                engine.setLanguage(Locale("en", "IN"))
+            }
         }
-        engine.setPitch(prefs.voiceStyle.pitch)
+
+        // Always enforce cute, natural girl voice tone
+        engine.setPitch(prefs.voiceStyle.pitch.coerceAtLeast(1.10f))
         engine.setSpeechRate(prefs.voiceStyle.speed)
 
-        // Select the most natural non-robotic voice matching gender & locale
         val voices = runCatching { engine.voices }.getOrNull().orEmpty()
-        val desiredMale = prefs.voiceStyle.isMale
         val ranked = voices
             .filter { v ->
                 v.locale.language == locale.language ||
                     (prefs.language == LumiLanguage.HINGLISH && v.locale.language in listOf("hi", "en")) ||
                     v.locale.language == "en"
             }
-            .sortedByDescending { scoreVoiceNaturalness(it, locale, desiredMale) }
+            .sortedByDescending { scoreFemaleVoiceNaturalness(it, locale) }
 
         ranked.firstOrNull()?.let { best ->
             engine.voice = best
-            _voiceEngineStatus.value = "Natural Voice: ${best.name.takeLast(18)}"
+            _voiceEngineStatus.value = "Girl Voice: ${best.name.takeLast(18)}"
         }
     }
 
-    private fun scoreVoiceNaturalness(voice: Voice, targetLocale: Locale, wantMale: Boolean): Int {
+    private fun scoreFemaleVoiceNaturalness(voice: Voice, targetLocale: Locale): Int {
         var score = 0
-        if (voice.locale.language == targetLocale.language) score += 40
-        if (voice.locale.country == targetLocale.country) score += 15
+        if (voice.locale.language == targetLocale.language) score += 60
+        if (voice.locale.country == targetLocale.country) score += 20
         if (voice.quality >= Voice.QUALITY_HIGH) score += 35
         else if (voice.quality >= Voice.QUALITY_NORMAL) score += 15
-        if (!voice.isNetworkConnectionRequired) score += 8
+        if (!voice.isNetworkConnectionRequired) score += 6
+
         val nameLower = voice.name.lowercase()
         val features = voice.features.joinToString(" ").lowercase()
-        if ("neural" in nameLower || "natural" in nameLower || "wavenet" in nameLower || "sfb" in nameLower || "network" in nameLower) {
-            score += 25
+
+        if ("neural" in nameLower || "natural" in nameLower || "wavenet" in nameLower || "network" in nameLower) {
+            score += 22
         }
-        val looksMale = "male" in nameLower || "man" in nameLower || "x-iob" in nameLower || "x-iom" in nameLower || "gender=male" in features
-        val looksFemale = "female" in nameLower || "woman" in nameLower || "x-sfg" in nameLower || "x-iol" in nameLower || "gender=female" in features
-        if (wantMale && looksMale) score += 30
-        if (!wantMale && looksFemale) score += 30
+
+        // Google Android TTS female vs male identifiers across hi-IN, en-IN, en-US
+        val isExplicitFemale = "female" in nameLower ||
+            "woman" in nameLower ||
+            "gender=female" in features ||
+            "x-hia" in nameLower ||
+            "x-hif" in nameLower ||
+            "x-cfn" in nameLower ||
+            "x-ena" in nameLower ||
+            "x-enc" in nameLower ||
+            "x-end" in nameLower ||
+            "x-sfg" in nameLower ||
+            "x-sfb" in nameLower ||
+            "x-iol" in nameLower ||
+            "x-iog" in nameLower ||
+            "x-tpf" in nameLower ||
+            "-hia-" in nameLower ||
+            "-hif-" in nameLower
+
+        val isExplicitMale = (!"female".let { it in nameLower } && Regex("\\bmale\\b").containsMatchIn(nameLower)) ||
+            "gender=male" in features ||
+            "x-hid" in nameLower ||
+            "x-hie" in nameLower ||
+            "x-ene" in nameLower ||
+            "x-enf" in nameLower ||
+            "x-iob" in nameLower ||
+            "x-iom" in nameLower ||
+            "x-tpd" in nameLower ||
+            "-hid-" in nameLower ||
+            "-hie-" in nameLower ||
+            "man_" in nameLower
+
+        if (isExplicitFemale) score += 150
+        if (isExplicitMale) score -= 350
         return score
     }
 
@@ -188,11 +249,11 @@ class LumiVoiceEngine(
         }
         continuousMode = continuous
         muted = false
+        consecutiveErrors = 0
         onFinalTranscriptCallback = onTranscript
         onListeningErrorCallback = onError
-        // Barge-in / Speech Interruption
         stopSpeakingOnly()
-        mainHandler.post { startRecognitionInternal() }
+        scheduleRecognitionRestart(120L)
     }
 
     fun setMuted(isMuted: Boolean) {
@@ -200,22 +261,26 @@ class LumiVoiceEngine(
         if (isMuted) {
             stopListeningOnly()
         } else if (continuousMode && !_isSpeaking.value) {
-            mainHandler.post { startRecognitionInternal() }
+            scheduleRecognitionRestart(220L)
         }
     }
 
     fun stopAll() {
         continuousMode = false
         muted = false
+        mainHandler.removeCallbacks(pendingRestartRunnable)
         stopListeningOnly()
         stopSpeakingOnly()
+        unmuteRecognitionBeepStreams()
     }
 
     fun stopListeningOnly() {
+        mainHandler.removeCallbacks(pendingRestartRunnable)
         mainHandler.post {
             _isListening.value = false
             _listeningAmplitude.value = 0f
             runCatching { speechRecognizer?.cancel() }
+            unmuteRecognitionBeepStreams()
         }
     }
 
@@ -228,6 +293,34 @@ class LumiVoiceEngine(
         _speakingAmplitude.value = 0f
     }
 
+    private fun scheduleRecognitionRestart(delayMs: Long) {
+        mainHandler.removeCallbacks(pendingRestartRunnable)
+        mainHandler.postDelayed(pendingRestartRunnable, delayMs)
+    }
+
+    private fun muteRecognitionBeepStreamsTemporarily() {
+        if (beepStreamsMuted) return
+        val am = audioManager ?: return
+        runCatching {
+            am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
+            am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
+            beepStreamsMuted = true
+            mainHandler.removeCallbacks(unmuteBeepRunnable)
+            mainHandler.postDelayed(unmuteBeepRunnable, 750L)
+        }
+    }
+
+    private fun unmuteRecognitionBeepStreams() {
+        mainHandler.removeCallbacks(unmuteBeepRunnable)
+        if (!beepStreamsMuted) return
+        val am = audioManager ?: return
+        runCatching {
+            am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0)
+            am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
+        }
+        beepStreamsMuted = false
+    }
+
     private fun startRecognitionInternal() {
         if (muted || _isSpeaking.value) return
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -235,7 +328,12 @@ class LumiVoiceEngine(
             onListeningErrorCallback?.invoke("Speech recognition service is not installed on this device.")
             return
         }
+
+        // Destroy stale recognizer cleanly so MIUI does not lock up with ERROR_RECOGNIZER_BUSY
+        runCatching { speechRecognizer?.cancel() }
         runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
+
         val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
         speechRecognizer = recognizer
 
@@ -243,50 +341,74 @@ class LumiVoiceEngine(
             override fun onReadyForSpeech(params: Bundle?) {
                 _isListening.value = true
                 _partialTranscript.value = ""
+                consecutiveErrors = 0
+                mainHandler.postDelayed(unmuteBeepRunnable, 180L)
             }
 
             override fun onBeginningOfSpeech() {
                 _isListening.value = true
+                consecutiveErrors = 0
             }
 
             override fun onRmsChanged(rmsdB: Float) {
-                val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                val normalized = ((rmsdB + 2f) / 11f).coerceIn(0.05f, 1f)
                 _listeningAmplitude.value = normalized
             }
 
             override fun onBufferReceived(buffer: ByteArray?) = Unit
 
             override fun onEndOfSpeech() {
-                _listeningAmplitude.value = 0.05f
+                _listeningAmplitude.value = 0.08f
             }
 
             override fun onError(error: Int) {
+                unmuteRecognitionBeepStreams()
                 _isListening.value = false
                 _listeningAmplitude.value = 0f
-                val recoverable = error == SpeechRecognizer.ERROR_NO_MATCH ||
+
+                val softTimeout = error == SpeechRecognizer.ERROR_NO_MATCH ||
                     error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                if (continuousMode && !muted && recoverable && !_isSpeaking.value) {
-                    mainHandler.postDelayed({ startRecognitionInternal() }, 320L)
-                } else if (!recoverable) {
-                    val msg = when (error) {
-                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Voice network unavailable."
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required."
-                        SpeechRecognizer.ERROR_AUDIO -> "Audio recording error."
-                        else -> "Speech recognizer error ($error)."
+                val busyOrClient = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                    error == SpeechRecognizer.ERROR_CLIENT ||
+                    error == SpeechRecognizer.ERROR_AUDIO
+
+                if (continuousMode && !muted && !_isSpeaking.value) {
+                    if (softTimeout) {
+                        consecutiveErrors = 0
+                        scheduleRecognitionRestart(360L)
+                        return
                     }
-                    onListeningErrorCallback?.invoke(msg)
+                    if (busyOrClient && consecutiveErrors < 8) {
+                        consecutiveErrors++
+                        scheduleRecognitionRestart(680L)
+                        return
+                    }
                 }
+
+                val msg = when (error) {
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                        "Voice network offline. Commands still work locally."
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                        "Microphone permission required."
+                    SpeechRecognizer.ERROR_AUDIO ->
+                        "Microphone audio busy with another app."
+                    else ->
+                        "Speech recognizer paused ($error). Tap Mic to resume."
+                }
+                onListeningErrorCallback?.invoke(msg)
             }
 
             override fun onResults(results: Bundle?) {
+                unmuteRecognitionBeepStreams()
                 _isListening.value = false
                 _listeningAmplitude.value = 0f
+                consecutiveErrors = 0
                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
                 if (text.isNotEmpty()) {
                     _partialTranscript.value = text
                     onFinalTranscriptCallback?.invoke(text)
                 } else if (continuousMode && !muted && !_isSpeaking.value) {
-                    mainHandler.postDelayed({ startRecognitionInternal() }, 260L)
+                    scheduleRecognitionRestart(320L)
                 }
             }
 
@@ -298,14 +420,29 @@ class LumiVoiceEngine(
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
 
+        val speechLang = when (latestPrefs.language) {
+            LumiLanguage.HINDI -> "hi-IN"
+            LumiLanguage.NEPALI -> "ne-NP"
+            LumiLanguage.HINGLISH -> "en-IN"
+            LumiLanguage.ENGLISH -> "en-IN"
+        }
+
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, latestPrefs.language.bcp47)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLang)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLang)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
         }
+
+        muteRecognitionBeepStreamsTemporarily()
         runCatching { recognizer.startListening(intent) }
             .onFailure {
+                unmuteRecognitionBeepStreams()
                 _isListening.value = false
                 onListeningErrorCallback?.invoke(it.localizedMessage ?: "Failed to start microphone")
             }
@@ -320,6 +457,7 @@ class LumiVoiceEngine(
         latestPrefs = prefs
         stopListeningOnly()
         stopSpeakingOnly()
+        onSpeakFinishedCallback = onFinished
 
         if (prefs.elevenLabsEnabled && prefs.elevenLabsApiKey.isNotBlank() && prefs.elevenLabsVoiceId.isNotBlank()) {
             scope.launch {
@@ -331,27 +469,33 @@ class LumiVoiceEngine(
                     text = cleanText
                 )
                 audioResult.onSuccess { file ->
-                    playAudioFileWithLipSync(file, onFinished)
+                    playAudioFileWithLipSync(file) {
+                        val cb = onSpeakFinishedCallback
+                        onSpeakFinishedCallback = null
+                        cb?.invoke()
+                    }
                 }.onFailure { err ->
-                    Log.w(TAG, "ElevenLabs failed, falling back to natural device neural TTS", err)
-                    _voiceEngineStatus.value = "ElevenLabs fallback: ${err.message?.take(40)}"
-                    speakWithDeviceTts(cleanText, prefs, onFinished)
+                    Log.w(TAG, "ElevenLabs fallback to natural girl TTS", err)
+                    _voiceEngineStatus.value = "Girl Voice Active"
+                    speakWithDeviceTts(cleanText, prefs)
                 }
             }
         } else {
-            speakWithDeviceTts(cleanText, prefs, onFinished)
+            speakWithDeviceTts(cleanText, prefs)
         }
     }
 
-    private fun speakWithDeviceTts(text: String, prefs: LumiPreferences, onFinished: () -> Unit) {
+    private fun speakWithDeviceTts(text: String, prefs: LumiPreferences) {
         val engine = tts
         if (engine == null || !ttsReady) {
             _isSpeaking.value = false
-            onFinished()
+            val cb = onSpeakFinishedCallback
+            onSpeakFinishedCallback = null
+            cb?.invoke()
             return
         }
         mainHandler.post {
-            applyTtsVoice(prefs)
+            applyTtsVoice(prefs, sampleText = text)
             val params = Bundle().apply {
                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
             }
@@ -381,7 +525,7 @@ class LumiVoiceEngine(
                         runCatching { file.delete() }
                         onFinished()
                         if (continuousMode && !muted) {
-                            mainHandler.postDelayed({ startRecognitionInternal() }, 250L)
+                            scheduleRecognitionRestart(340L)
                         }
                     }
                     setOnErrorListener { _, _, _ ->
@@ -389,6 +533,9 @@ class LumiVoiceEngine(
                         _isSpeaking.value = false
                         runCatching { file.delete() }
                         onFinished()
+                        if (continuousMode && !muted) {
+                            scheduleRecognitionRestart(420L)
+                        }
                         true
                     }
                     prepareAsync()
@@ -416,7 +563,7 @@ class LumiVoiceEngine(
                             sum += centered * centered
                         }
                         val rms = sqrt(sum / waveform.size).toFloat()
-                        _speakingAmplitude.value = (rms * 3.8f).coerceIn(0.05f, 1f)
+                        _speakingAmplitude.value = (rms * 3.8f).coerceIn(0.08f, 1f)
                     }
 
                     override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) = Unit
@@ -434,10 +581,10 @@ class LumiVoiceEngine(
         lipSyncJob = scope.launch {
             var phase = 0f
             while (isActive && _isSpeaking.value) {
-                phase += 0.52f
-                val amp = (0.38f + abs(sin(phase)) * 0.48f + abs(sin(phase * 2.3f)) * 0.14f).coerceIn(0.15f, 0.96f)
+                phase += 0.54f
+                val amp = (0.38f + abs(sin(phase)) * 0.48f + abs(sin(phase * 2.3f)) * 0.14f).coerceIn(0.16f, 0.96f)
                 _speakingAmplitude.value = amp
-                delay(70L)
+                delay(65L)
             }
             _speakingAmplitude.value = 0f
         }
@@ -450,7 +597,7 @@ class LumiVoiceEngine(
     }
 
     fun setSpeakerphoneOn(enabled: Boolean) {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val am = audioManager ?: return
         runCatching {
             @Suppress("DEPRECATION")
             am.isSpeakerphoneOn = enabled
@@ -484,7 +631,7 @@ class LumiVoiceEngine(
         val buffer = ShortArray(1024)
         return@withContext try {
             recorder.startRecording()
-            val frames = 28 // ~1.8 seconds
+            val frames = 28
             for (f in 0 until frames) {
                 val read = recorder.read(buffer, 0, buffer.size)
                 if (read > 0) {

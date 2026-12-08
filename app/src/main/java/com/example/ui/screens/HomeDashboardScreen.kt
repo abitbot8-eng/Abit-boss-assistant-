@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -22,23 +23,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Emergency
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NightlightRound
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RemoveRedEye
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -56,19 +49,19 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AssistantStatus
-import com.example.model.LumiEmotion
 import com.example.ui.components.DefaultLumiAvatarRenderer
 import com.example.ui.theme.AmberThinking
 import com.example.ui.theme.EmeraldReady
-import com.example.ui.theme.LavenderBorder
 import com.example.ui.theme.LumiBlue
 import com.example.ui.theme.LumiCyan
 import com.example.ui.theme.LumiLavender
@@ -80,7 +73,7 @@ import com.example.ui.theme.RoseAlert
 import com.example.viewmodel.LumiViewModel
 import kotlin.math.roundToInt
 
-data class DashboardFeatureItem(
+data class HomeQuickAction(
     val route: String,
     val title: String,
     val subtitle: String,
@@ -97,12 +90,16 @@ fun HomeDashboardScreen(
     onOpenVoiceCall: () -> Unit,
     onNavigateFeature: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val status by viewModel.assistantStatus.collectAsStateWithLifecycle()
     val emotion by viewModel.currentEmotion.collectAsStateWithLifecycle()
     val weather by viewModel.weatherState.collectAsStateWithLifecycle()
     val speakAmp by viewModel.voiceEngine.speakingAmplitude.collectAsStateWithLifecycle()
     val listenAmp by viewModel.voiceEngine.listeningAmplitude.collectAsStateWithLifecycle()
+    val partialTranscript by viewModel.voiceEngine.partialTranscript.collectAsStateWithLifecycle()
+    val streamingReply by viewModel.streamingReply.collectAsStateWithLifecycle()
+    val voiceCallActive by viewModel.voiceCallActive.collectAsStateWithLifecycle()
 
     val locationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -110,27 +107,64 @@ fun HomeDashboardScreen(
         if (granted) viewModel.refreshWeather()
     }
 
-    val features = listOf(
-        DashboardFeatureItem("screen_reader", "Screen Reader", "Vision & UI", Icons.Rounded.RemoveRedEye, LumiCyan, LumiSoftCyan),
-        DashboardFeatureItem("memory_vault", "Memory Vault", "Vault & Sync", Icons.Rounded.Memory, LumiPurple, Color(0xFFEDE9FE)),
-        DashboardFeatureItem("language", "Language", prefs.language.displayName, Icons.Rounded.Language, LumiBlue, Color(0xFFDBEAFE)),
-        DashboardFeatureItem("device_control", "Device Control", "Hardware & Apps", Icons.Rounded.PhoneAndroid, Color(0xFF0D9488), Color(0xFFCCFBF1)),
-        DashboardFeatureItem("coding_assistant", "Coding Assistant", "Kotlin & Termux", Icons.Rounded.Code, LumiPurple, Color(0xFFF3E8FF)),
-        DashboardFeatureItem("voice_call", "Voice Call", "Live Audio", Icons.Rounded.Call, LumiPink, LumiSoftPink),
-        DashboardFeatureItem("ai_camera", "AI Camera", "CameraX Vision", Icons.Rounded.CameraAlt, Color(0xFFEA580C), Color(0xFFFFEDD5)),
-        DashboardFeatureItem("youtube_assistant", "YouTube Assistant", "Play & Upload", Icons.Rounded.PlayCircle, RoseAlert, Color(0xFFFFE4E6)),
-        DashboardFeatureItem("file_manager", "File Manager", "ZIP & Storage", Icons.Rounded.FolderOpen, Color(0xFFD97706), Color(0xFFFEF3C7)),
-        DashboardFeatureItem("app_manager", "App Manager", "Launch Apps", Icons.Rounded.Apps, LumiBlue, Color(0xFFE0E7FF)),
-        DashboardFeatureItem("automation_center", "Automation Center", "SMS & Wake", Icons.Rounded.Bolt, LumiPink, Color(0xFFFCE7F3)),
-        DashboardFeatureItem("emergency_center", "Emergency Center", "SOS & Contacts", Icons.Rounded.Emergency, RoseAlert, Color(0xFFFFE4E6))
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.startVoiceCallSession(speakGreeting = true)
+        }
+    }
+
+    fun toggleHandsFreeVoice() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (voiceCallActive) {
+            viewModel.endVoiceCallSession()
+        } else {
+            viewModel.startVoiceCallSession(speakGreeting = true)
+        }
+    }
+
+    // Only 3 clean, high-utility Home quick actions as requested
+    val quickActions = listOf(
+        HomeQuickAction(
+            route = "ai_camera",
+            title = "AI Scanner",
+            subtitle = "QR & Camera",
+            icon = Icons.Rounded.QrCodeScanner,
+            tint = Color(0xFFEA580C),
+            badgeBg = Color(0xFFFFEDD5)
+        ),
+        HomeQuickAction(
+            route = "voice_call",
+            title = "Voice Call",
+            subtitle = "Continuous Mic",
+            icon = Icons.Rounded.Call,
+            tint = LumiPink,
+            badgeBg = LumiSoftPink
+        ),
+        HomeQuickAction(
+            route = "youtube_assistant",
+            title = "YouTube",
+            subtitle = "Songs & Video",
+            icon = Icons.Rounded.PlayCircle,
+            tint = LumiBlue,
+            badgeBg = LumiSoftCyan
+        )
     )
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 110.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Top Header matching Jarvis layout
+        // Minimal Glass Header
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -158,7 +192,7 @@ fun HomeDashboardScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Your Personal AI Companion",
+                        text = "${prefs.language.displayName} • Girl Voice Companion",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -180,82 +214,111 @@ fun HomeDashboardScreen(
             }
         }
 
-        // Center Animated 2.5D Anime Character / Orb + Status Pill
-        item {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { onOpenVoiceCall() }
-                        .testTag("lumi_hero_avatar"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    DefaultLumiAvatarRenderer.RenderAvatar(
-                        avatarMode = prefs.avatarMode,
-                        characterStyle = prefs.characterStyle,
-                        emotion = emotion,
-                        status = status,
-                        speakingAmplitude = speakAmp,
-                        listeningAmplitude = listenAmp,
-                        size = 186.dp,
-                        modifier = Modifier
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Status Pill (LUMI IS READY / LISTENING / THINKING / SPEAKING / SILENT)
-                val dotColor = when (status) {
-                    AssistantStatus.READY -> EmeraldReady
-                    AssistantStatus.LISTENING -> LumiPink
-                    AssistantStatus.THINKING -> AmberThinking
-                    AssistantStatus.SPEAKING -> LumiCyan
-                    AssistantStatus.SILENT -> Color(0xFF94A3B8)
-                }
-                Surface(
-                    onClick = onOpenVoiceCall,
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                    shadowElevation = 5.dp,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.testTag("lumi_status_pill")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(dotColor)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = status.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "• ${emotion.badgeText}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LumiPurple
-                        )
-                    }
-                }
-            }
-        }
-
-        // Weather Card (Live GPS + Open-Meteo or explicit permission prompt)
+        // Centerpiece Animated 3D Lumi Girl + Hands-Free Voice Control
         item {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .shadow(6.dp, RoundedCornerShape(24.dp), spotColor = LumiLavender.copy(alpha = 0.25f))
+                    .shadow(10.dp, RoundedCornerShape(30.dp), spotColor = LumiLavender.copy(alpha = 0.25f)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                shape = RoundedCornerShape(30.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { toggleHandsFreeVoice() }
+                            .testTag("lumi_hero_avatar"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        DefaultLumiAvatarRenderer.RenderAvatar(
+                            avatarMode = prefs.avatarMode,
+                            characterStyle = prefs.characterStyle,
+                            emotion = emotion,
+                            status = status,
+                            speakingAmplitude = speakAmp,
+                            listeningAmplitude = listenAmp,
+                            size = 230.dp,
+                            modifier = Modifier
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Live State Badge + Hands-Free Voice Toggle Pill
+                    val dotColor = when (status) {
+                        AssistantStatus.READY -> EmeraldReady
+                        AssistantStatus.LISTENING -> LumiPink
+                        AssistantStatus.THINKING -> AmberThinking
+                        AssistantStatus.SPEAKING -> LumiCyan
+                        AssistantStatus.SILENT -> Color(0xFF94A3B8)
+                    }
+                    Surface(
+                        onClick = { toggleHandsFreeVoice() },
+                        shape = RoundedCornerShape(50),
+                        color = if (voiceCallActive) LumiPurple else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, if (voiceCallActive) LumiCyan else MaterialTheme.colorScheme.outline),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.testTag("lumi_status_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (voiceCallActive) Icons.Rounded.StopCircle else Icons.Rounded.Mic,
+                                contentDescription = "Toggle continuous voice",
+                                tint = if (voiceCallActive) Color.White else LumiPurple,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (voiceCallActive) "${status.label} • Tap to Stop" else "Tap to Talk Continuously",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (voiceCallActive) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    val liveLine = when {
+                        streamingReply.isNotBlank() -> streamingReply
+                        partialTranscript.isNotBlank() -> "\"$partialTranscript\""
+                        else -> "Say \"Open WhatsApp\", \"Play Kesariya on YouTube\", \"Call Papa\" or \"Open Scanner\""
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = liveLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
+            }
+        }
+
+        // Compact Weather Pill Card
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(4.dp, RoundedCornerShape(22.dp), spotColor = LumiLavender.copy(alpha = 0.2f))
                     .clickable {
                         if (!weather.hasLocationPermission) {
                             locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -264,44 +327,21 @@ fun HomeDashboardScreen(
                         }
                     }
                     .testTag("weather_card"),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                shape = RoundedCornerShape(24.dp)
+                shape = RoundedCornerShape(22.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (weather.temperatureC != null) "${weather.temperatureC!!.roundToInt()}°C" else "--°C",
-                            style = MaterialTheme.typography.displaySmall.copy(fontSize = 32.sp),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = weather.conditionText,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        val sub = if (weather.hasLocationPermission) {
-                            "Live GPS • ${weather.locationLabel}" + (weather.windKmh?.let { " • ${it.roundToInt()} km/h" } ?: "")
-                        } else {
-                            "Tap to grant location permission for live weather"
-                        }
-                        Text(
-                            text = sub,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
-                                .size(50.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
                                 .background(
                                     Brush.radialGradient(
@@ -312,52 +352,70 @@ fun HomeDashboardScreen(
                         ) {
                             Icon(
                                 imageVector = if (weather.isDay) Icons.Rounded.WbSunny else Icons.Rounded.NightlightRound,
-                                contentDescription = "Weather condition",
+                                contentDescription = "Weather",
                                 tint = Color(0xFFF59E0B),
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-                        IconButton(onClick = {
-                            if (!weather.hasLocationPermission) {
-                                locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                            } else {
-                                viewModel.refreshWeather()
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    text = if (weather.temperatureC != null) "${weather.temperatureC!!.roundToInt()}°C" else "--°C",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = weather.conditionText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             }
-                        }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh weather", tint = LumiPurple)
+                            Text(
+                                text = if (weather.hasLocationPermission) weather.locationLabel else "Tap to enable live GPS weather",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
+                    }
+                    IconButton(onClick = {
+                        if (!weather.hasLocationPermission) {
+                            locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        } else {
+                            viewModel.refreshWeather()
+                        }
+                    }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh weather", tint = LumiPurple)
                     }
                 }
             }
         }
 
-        // 12 Feature Cards (3-column clean rows inside LazyColumn)
-        val rows = features.chunked(3)
-        items(rows.size) { rowIdx ->
-            val rowItems = rows[rowIdx]
+        // Only 3 Clean Quick Action Tiles (AI Scanner, Voice Call, YouTube)
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                rowItems.forEach { item ->
-                    FeatureGridCard(
-                        item = item,
-                        onClick = { onNavigateFeature(item.route) },
+                quickActions.forEach { action ->
+                    CleanActionTile(
+                        item = action,
+                        onClick = {
+                            if (action.route == "voice_call") onOpenVoiceCall()
+                            else onNavigateFeature(action.route)
+                        },
                         modifier = Modifier.weight(1f)
                     )
-                }
-                repeat(3 - rowItems.size) {
-                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
 
-        // Subtle creator footer card
         item {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
+                    .padding(top = 2.dp),
                 horizontalArrangement = Arrangement.Center
             ) {
                 Text(
@@ -371,20 +429,20 @@ fun HomeDashboardScreen(
 }
 
 @Composable
-private fun FeatureGridCard(
-    item: DashboardFeatureItem,
+private fun CleanActionTile(
+    item: HomeQuickAction,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Card(
         onClick = onClick,
         modifier = modifier
-            .height(126.dp)
-            .shadow(4.dp, RoundedCornerShape(22.dp), spotColor = LumiLavender.copy(alpha = 0.18f))
+            .height(116.dp)
+            .shadow(6.dp, RoundedCornerShape(24.dp), spotColor = LumiLavender.copy(alpha = 0.2f))
             .testTag("feature_card_${item.route}"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        shape = RoundedCornerShape(22.dp)
+        shape = RoundedCornerShape(24.dp)
     ) {
         Column(
             modifier = Modifier
@@ -395,7 +453,7 @@ private fun FeatureGridCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(item.badgeBg),
                 contentAlignment = Alignment.Center
@@ -404,18 +462,18 @@ private fun FeatureGridCard(
                     imageVector = item.icon,
                     contentDescription = item.title,
                     tint = item.tint,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(23.dp)
                 )
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = item.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp, lineHeight = 14.sp),
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
+                    fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = item.subtitle,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
